@@ -1,0 +1,35 @@
+
+import express from "express";
+import cors from "cors";
+import helmet from "helmet";
+import cookieParser from "cookie-parser";
+
+const app = express();
+
+// Security middleware
+app.use(helmet());
+
+// CORS configuration
+app.use(
+  cors({
+    origin: process.env.CLIENT_URL,
+    credentials: true,
+  })
+);
+
+// Body parsing
+app.use(express.json({ limit: "1mb" }));
+app.use(express.urlencoded({ extended: true }));
+
+// Cookie parser
+app.use(cookieParser());
+
+// Health check route
+app.get("/api/health", (_req, res) => {
+  res.status(200).json({
+    success: true,
+    message: "FCMS API is running successfully!",
+  });
+});
+
+export default app;
