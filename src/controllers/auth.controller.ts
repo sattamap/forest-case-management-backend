@@ -9,6 +9,10 @@ import {
 
 import { authConfig } from "../config/auth.js";
 
+// ========================================
+// Cookie Helpers
+// ========================================
+
 const cookieOptions = authConfig.cookieOptions;
 
 const setAuthCookies = (
@@ -16,36 +20,26 @@ const setAuthCookies = (
   accessToken: string,
   refreshToken: string
 ): void => {
-  res.cookie(
-    authConfig.accessTokenCookieName,
-    accessToken,
-    {
-      ...cookieOptions,
-      maxAge: authConfig.accessTokenMaxAge,
-    }
-  );
+  res.cookie(authConfig.accessTokenCookieName, accessToken, {
+    ...cookieOptions,
+    maxAge: authConfig.accessTokenMaxAge,
+  });
 
-  res.cookie(
-    authConfig.refreshTokenCookieName,
-    refreshToken,
-    {
-      ...cookieOptions,
-      maxAge: authConfig.refreshTokenMaxAge,
-    }
-  );
+  res.cookie(authConfig.refreshTokenCookieName, refreshToken, {
+    ...cookieOptions,
+    maxAge: authConfig.refreshTokenMaxAge,
+  });
 };
 
 const clearAuthCookies = (res: Response): void => {
-  res.clearCookie(
-    authConfig.accessTokenCookieName,
-    cookieOptions
-  );
+  res.clearCookie(authConfig.accessTokenCookieName, cookieOptions);
 
-  res.clearCookie(
-    authConfig.refreshTokenCookieName,
-    cookieOptions
-  );
+  res.clearCookie(authConfig.refreshTokenCookieName, cookieOptions);
 };
+
+// ========================================
+// Login Controller
+// ========================================
 
 export const login = async (
   req: Request,
@@ -94,10 +88,15 @@ export const login = async (
 
     res.status(status).json({
       success: false,
-      message,
+      message:
+        status === 401 ? "Invalid email or password." : "Login failed.",
     });
   }
 };
+
+// ========================================
+// Refresh Token Controller
+// ========================================
 
 export const refresh = async (
   req: Request,
@@ -137,6 +136,10 @@ export const refresh = async (
   }
 };
 
+// ========================================
+// Logout Controller
+// ========================================
+
 export const logout = async (
   req: Request,
   res: Response
@@ -163,4 +166,28 @@ export const logout = async (
       message: "Logout completed.",
     });
   }
+};
+
+// ========================================
+// Current Logged-in User Controller
+// ========================================
+
+export const getMe = (
+  req: Request,
+  res: Response
+): void => {
+  if (!req.user) {
+    res.status(401).json({
+      success: false,
+      message: "Authentication required.",
+    });
+    return;
+  }
+
+  res.status(200).json({
+    success: true,
+    data: {
+      user: req.user,
+    },
+  });
 };
