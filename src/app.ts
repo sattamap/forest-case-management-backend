@@ -4,10 +4,13 @@ import cors from "cors";
 import helmet from "helmet";
 import cookieParser from "cookie-parser";
 
+import authRoutes from "./routes/auth.routes.js";
+
 const app = express();
 
 // Security middleware
 app.use(helmet());
+
 
 // CORS configuration
 app.use(
@@ -23,6 +26,10 @@ app.use(express.urlencoded({ extended: true }));
 
 // Cookie parser
 app.use(cookieParser());
+
+
+// Routes
+app.use("/api/auth", authRoutes);
 
 // Health check route
 app.get("/api/health", (_req, res) => {
