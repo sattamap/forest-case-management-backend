@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 import bcrypt from "bcryptjs";
 
@@ -38,20 +37,27 @@ const validateObjectId = (id: string): void => {
 
 const findActiveUserByRole = async (
   id: string,
-  role: UserRole
+  role: UserRole,
+  session?: mongoose.ClientSession,
 ) => {
   validateObjectId(id);
 
-  const user = await User.findOne({
+  const query = User.findOne({
     _id: id,
     role,
     isActive: true,
   });
 
+  if (session) {
+    query.session(session);
+  }
+
+  const user = await query;
+
   if (!user) {
     throw new UserServiceError(
       `The selected ${role.replace("_", " ")} does not exist or is inactive.`,
-      400
+      400,
     );
   }
 
@@ -71,9 +77,7 @@ interface CreateUserInput {
   moderatorId?: string;
 }
 
-export const createUser = async (
-  input: CreateUserInput
-) => {
+export const createUser = async (input: CreateUserInput) => {
   const email = input.email.trim().toLowerCase();
 
   const existingUser = await User.findOne({ email });
@@ -81,7 +85,7 @@ export const createUser = async (
   if (existingUser) {
     throw new UserServiceError(
       "An account with this email already exists.",
-      409
+      409,
     );
   }
 
@@ -93,7 +97,7 @@ export const createUser = async (
   if (input.role === USER_ROLES.ADMIN) {
     if (input.adminId || input.moderatorId) {
       throw new UserServiceError(
-        "An Admin cannot be assigned to another Admin or Moderator."
+        "An Admin cannot be assigned to another Admin or Moderator.",
       );
     }
 
@@ -103,10 +107,7 @@ export const createUser = async (
     });
 
     if (!superAdmin) {
-      throw new UserServiceError(
-        "No active Super Admin was found.",
-        500
-      );
+      throw new UserServiceError("No active Super Admin was found.", 500);
     }
 
     parentId = superAdmin._id;
@@ -115,15 +116,10 @@ export const createUser = async (
   // Moderator: Must belong to an active Admin.
   else if (input.role === USER_ROLES.MODERATOR) {
     if (!input.adminId || input.moderatorId) {
-      throw new UserServiceError(
-        "Please select an Admin for this Moderator."
-      );
+      throw new UserServiceError("Please select an Admin for this Moderator.");
     }
 
-    const admin = await findActiveUserByRole(
-      input.adminId,
-      USER_ROLES.ADMIN
-    );
+    const admin = await findActiveUserByRole(input.adminId, USER_ROLES.ADMIN);
 
     parentId = admin._id;
     adminId = admin._id;
@@ -133,29 +129,27 @@ export const createUser = async (
   else if (input.role === USER_ROLES.DATA_ENTRY) {
     if (!input.moderatorId || input.adminId) {
       throw new UserServiceError(
-        "Please select a Moderator for this Data Entry Officer."
+        "Please select a Moderator for this Data Entry Officer.",
       );
     }
 
     const moderator = await findActiveUserByRole(
       input.moderatorId,
-      USER_ROLES.MODERATOR
+      USER_ROLES.MODERATOR,
     );
 
     if (!moderator.adminId) {
       throw new UserServiceError(
-        "The selected Moderator has no assigned Admin."
+        "The selected Moderator has no assigned Admin.",
       );
     }
 
     parentId = moderator._id;
     moderatorId = moderator._id;
     adminId = moderator.adminId;
-  }
-
-  else {
+  } else {
     throw new UserServiceError(
-      "This user role cannot be created through this endpoint."
+      "This user role cannot be created through this endpoint.",
     );
   }
 
@@ -186,9 +180,7 @@ interface GetUsersOptions {
   isActive?: boolean;
 }
 
-export const getAllUsers = async (
-  options: GetUsersOptions
-) => {
+export const getAllUsers = async (options: GetUsersOptions) => {
   const page = Math.max(1, options.page ?? 1);
   const limit = Math.min(100, Math.max(1, options.limit ?? 10));
 
@@ -258,90 +250,134 @@ interface UpdateUserInput {
   moderatorId?: string;
 }
 
-export const updateUser = async (
-  id: string,
-  input: UpdateUserInput
-) => {
+export const updateUser = async (id: string, input: UpdateUserInput) => {
   validateObjectId(id);
 
-  const user = await User.findById(id);
+  const session = await mongoose.startSession();
 
-  if (!user) {
-    throw new UserServiceError("User not found.", 404);
-  }
+  try {
+    await session.withTransaction(async () => {
+      const user = await User.findById(id).session(session);
 
-  if (user.role === USER_ROLES.SUPER_ADMIN) {
-    throw new UserServiceError(
-      "Super Admin account changes are restricted.",
-      403
-    );
-  }
+      if (!user) {
+        throw new UserServiceError("User not found.", 404);
+      }
 
-  if (input.name !== undefined) {
-    user.name = input.name.trim();
-  }
+      if (user.role === USER_ROLES.SUPER_ADMIN) {
+        throw new UserServiceError(
+          "Super Admin account changes are restricted.",
+          403,
+        );
+      }
 
-  if (input.email !== undefined) {
-    const email = input.email.trim().toLowerCase();
+      // Update basic information.
+      if (input.name !== undefined) {
+        user.name = input.name.trim();
+      }
 
-    const existingUser = await User.findOne({
-      email,
-      _id: { $ne: user._id },
+      if (input.email !== undefined) {
+        const email = input.email.trim().toLowerCase();
+
+        const existingUser = await User.findOne({
+          email,
+          _id: { $ne: user._id },
+        }).session(session);
+
+        if (existingUser) {
+          throw new UserServiceError(
+            "An account with this email already exists.",
+            409,
+          );
+        }
+
+        user.email = email;
+      }
+
+      // ====================================
+      // Reassign Moderator to another Admin
+      // ====================================
+
+      if (input.adminId !== undefined) {
+        if (user.role !== USER_ROLES.MODERATOR) {
+          throw new UserServiceError(
+            "Only Moderators can be reassigned using adminId.",
+          );
+        }
+
+        const admin = await findActiveUserByRole(
+          input.adminId,
+          USER_ROLES.ADMIN,
+          session,
+        );
+
+        // Update Moderator relationship.
+        user.adminId = admin._id;
+        user.parentId = admin._id;
+
+        // Update all Data Entry Officers under this Moderator.
+        await User.updateMany(
+          {
+            moderatorId: user._id,
+            role: USER_ROLES.DATA_ENTRY,
+          },
+          {
+            $set: {
+              adminId: admin._id,
+            },
+          },
+          { session },
+        );
+      }
+
+      // ====================================
+      // Reassign Data Entry Officer to another Moderator
+      // ====================================
+
+      if (input.moderatorId !== undefined) {
+        if (user.role !== USER_ROLES.DATA_ENTRY) {
+          throw new UserServiceError(
+            "Only Data Entry Officers can be reassigned using moderatorId.",
+          );
+        }
+
+        const moderator = await findActiveUserByRole(
+          input.moderatorId,
+          USER_ROLES.MODERATOR,
+          session,
+        );
+
+        if (!moderator.adminId) {
+          throw new UserServiceError(
+            "The selected Moderator has no assigned Admin.",
+          );
+        }
+
+        // Verify that the Moderator's assigned Admin is active.
+        const admin = await User.findOne({
+          _id: moderator.adminId,
+          role: USER_ROLES.ADMIN,
+          isActive: true,
+        }).session(session);
+
+        if (!admin) {
+          throw new UserServiceError(
+            "The selected Moderator's Admin is unavailable.",
+          );
+        }
+
+        // Update Data Entry Officer relationship.
+        user.moderatorId = moderator._id;
+        user.parentId = moderator._id;
+        user.adminId = admin._id;
+      }
+
+      await user.save({ session });
     });
-
-    if (existingUser) {
-      throw new UserServiceError(
-        "An account with this email already exists.",
-        409
-      );
-    }
-
-    user.email = email;
+  } finally {
+    await session.endSession();
   }
 
-  // Reassign a Moderator to another Admin.
-  if (input.adminId !== undefined) {
-    if (user.role !== USER_ROLES.MODERATOR) {
-      throw new UserServiceError(
-        "Only Moderators can be reassigned using adminId."
-      );
-    }
-
-    const admin = await findActiveUserByRole(
-      input.adminId,
-      USER_ROLES.ADMIN
-    );
-
-    user.adminId = admin._id;
-    user.parentId = admin._id;
-  }
-
-  // Reassign a Data Entry Officer to another Moderator.
-  if (input.moderatorId !== undefined) {
-    if (user.role !== USER_ROLES.DATA_ENTRY) {
-      throw new UserServiceError(
-        "Only Data Entry Officers can be reassigned using moderatorId."
-      );
-    }
-
-    const moderator = await findActiveUserByRole(
-      input.moderatorId,
-      USER_ROLES.MODERATOR
-    );
-
-    if (!moderator.adminId) {
-      throw new UserServiceError(
-        "The selected Moderator has no assigned Admin."
-      );
-    }
-
-    user.moderatorId = moderator._id;
-    user.parentId = moderator._id;
-    user.adminId = moderator.adminId;
-  }
-
-  await user.save();
-
+  // Return the updated user after the transaction commits.
   return getUserById(id);
 };
 
@@ -352,7 +388,7 @@ export const updateUser = async (
 export const updateUserStatus = async (
   id: string,
   isActive: boolean,
-  currentUserId: string
+  currentUserId: string,
 ) => {
   validateObjectId(id);
 
@@ -370,7 +406,7 @@ export const updateUserStatus = async (
   ) {
     throw new UserServiceError(
       "You cannot deactivate your own Super Admin account.",
-      403
+      403,
     );
   }
 
@@ -378,7 +414,7 @@ export const updateUserStatus = async (
   if (user.role === USER_ROLES.SUPER_ADMIN) {
     throw new UserServiceError(
       "Super Admin account status cannot be changed through this endpoint.",
-      403
+      403,
     );
   }
 
@@ -395,7 +431,7 @@ export const updateUserStatus = async (
       },
       {
         $set: { revokedAt: new Date() },
-      }
+      },
     );
   }
 
