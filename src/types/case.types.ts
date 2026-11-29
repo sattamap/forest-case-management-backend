@@ -1,8 +1,5 @@
 import type { Types } from "mongoose";
-
-// ========================================
-// Case Status
-// ========================================
+import type { PORFormData } from "./por.types.js";
 
 export const CASE_STATUSES = {
   DRAFT: "draft",
@@ -16,15 +13,11 @@ export const CASE_STATUSES = {
 export type CaseStatus =
   (typeof CASE_STATUSES)[keyof typeof CASE_STATUSES];
 
-// ========================================
-// Case Interface
-// ========================================
-
 export interface ICase {
   createdBy: Types.ObjectId;
   assignedTo: Types.ObjectId | null;
 
-  formData: Record<string, unknown>;
+  formData: PORFormData;
   formVersion: number;
 
   status: CaseStatus;

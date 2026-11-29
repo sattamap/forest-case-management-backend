@@ -1,20 +1,14 @@
+
 import mongoose, { Schema, Document } from "mongoose";
 
 import { CASE_STATUSES } from "../types/case.types.js";
 import type { ICase } from "../types/case.types.js";
 
-// ========================================
-// Case Document Interface
-// ========================================
-
 export interface ICaseDocument extends ICase, Document {}
-
-// ========================================
-// Case Schema
-// ========================================
 
 const caseSchema = new Schema<ICaseDocument>(
   {
+    // User who originally created the POR case.
     createdBy: {
       type: Schema.Types.ObjectId,
       ref: "User",
@@ -22,18 +16,21 @@ const caseSchema = new Schema<ICaseDocument>(
       immutable: true,
     },
 
+    // Officer currently assigned to handle the case.
     assignedTo: {
       type: Schema.Types.ObjectId,
       ref: "User",
       default: null,
     },
 
+    // Complete Bangladesh Form No. 1646 data.
+    // The structure is validated by Zod before saving.
     formData: {
       type: Schema.Types.Mixed,
       required: true,
-      default: {},
     },
 
+    // Version of the POR form structure.
     formVersion: {
       type: Number,
       required: true,
@@ -41,6 +38,7 @@ const caseSchema = new Schema<ICaseDocument>(
       min: 1,
     },
 
+    // Case workflow status.
     status: {
       type: String,
       enum: Object.values(CASE_STATUSES),
@@ -48,6 +46,7 @@ const caseSchema = new Schema<ICaseDocument>(
       required: true,
     },
 
+    // Date and time when the case is formally submitted.
     submittedAt: {
       type: Date,
       default: null,
@@ -58,22 +57,12 @@ const caseSchema = new Schema<ICaseDocument>(
   }
 );
 
-// ========================================
-// Indexes
-// ========================================
-
-// Find cases created by a particular user.
+// Indexes for common case queries.
 caseSchema.index({ createdBy: 1, createdAt: -1 });
 
-// Find cases assigned to an officer.
 caseSchema.index({ assignedTo: 1, status: 1 });
 
-// Filter cases by status.
 caseSchema.index({ status: 1, createdAt: -1 });
-
-// ========================================
-// Model
-// ========================================
 
 const Case = mongoose.model<ICaseDocument>(
   "Case",
