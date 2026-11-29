@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 
 import { protect } from "../middleware/auth.middleware.js";
@@ -7,6 +6,7 @@ import {
   createCaseController,
   getMyCasesController,
   getCaseByIdController,
+  updateCaseDraftController,
 } from "../controllers/case.controller.js";
 
 const router = Router();
@@ -22,5 +22,7 @@ router.get("/my-cases", getMyCasesController);
 
 // Retrieve one case.
 router.get("/:id", getCaseByIdController);
+
+router.patch("/:id", updateCaseDraftController);
 
 export default router;

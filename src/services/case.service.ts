@@ -105,3 +105,108 @@ export const getCaseById = async (
 
   return caseRecord;
 };
+
+
+
+/**
+ * Merge nested draft data.
+ * Objects are merged recursively; arrays are replaced.
+ */
+const mergeDraftData = (
+  existing: Record<string, unknown>,
+  updates: Record<string, unknown>
+): Record<string, unknown> => {
+  const result = { ...existing };
+
+  for (const [key, value] of Object.entries(updates)) {
+    const currentValue = result[key];
+
+    if (
+      value !== null &&
+      typeof value === "object" &&
+      !Array.isArray(value) &&
+      currentValue !== null &&
+      typeof currentValue === "object" &&
+      !Array.isArray(currentValue)
+    ) {
+      result[key] = mergeDraftData(
+        currentValue as Record<string, unknown>,
+        value as Record<string, unknown>
+      );
+    } else {
+      result[key] = value;
+    }
+  }
+
+  return result;
+};
+
+/**
+ * Update an existing POR draft.
+ */
+export const updateCaseDraft = async (
+  caseId: string,
+  userId: string,
+  input: unknown
+) => {
+  validateObjectId(caseId);
+
+  if (!mongoose.Types.ObjectId.isValid(userId)) {
+    throw new CaseServiceError("Invalid user ID.", 400);
+  }
+
+  const caseRecord = await Case.findOne({
+    _id: caseId,
+    createdBy: userId,
+  });
+
+  if (!caseRecord) {
+    throw new CaseServiceError(
+      "Case not found or access denied.",
+      404
+    );
+  }
+
+  if (caseRecord.status !== CASE_STATUSES.DRAFT) {
+    throw new CaseServiceError(
+      "Only draft cases can be edited.",
+      400
+    );
+  }
+
+  if (
+    input === null ||
+    typeof input !== "object" ||
+    Array.isArray(input)
+  ) {
+    throw new CaseServiceError(
+      "Invalid POR draft data.",
+      400
+    );
+  }
+
+  const existingData = caseRecord.formData as unknown as
+    Record<string, unknown>;
+
+  const mergedData = mergeDraftData(
+    existingData,
+    input as Record<string, unknown>
+  );
+
+  const parsedData = porDraftSchema.safeParse(mergedData);
+
+  if (!parsedData.success) {
+    throw new CaseServiceError(
+      parsedData.error.issues
+        .map((issue) => issue.message)
+        .join(", "),
+      400
+    );
+  }
+
+  caseRecord.formData = parsedData.data as typeof caseRecord.formData;
+
+  await caseRecord.save();
+
+  return caseRecord;
+};

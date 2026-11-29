@@ -1,10 +1,10 @@
-
 import type { Request, Response } from "express";
 
 import {
   createCase,
   getMyCases,
   getCaseById,
+  updateCaseDraft,
   CaseServiceError,
 } from "../services/case.service.js";
 
@@ -14,7 +14,7 @@ import {
  */
 export const createCaseController = async (
   req: Request,
-  res: Response
+  res: Response,
 ): Promise<void> => {
   try {
     if (!req.user) {
@@ -25,10 +25,7 @@ export const createCaseController = async (
       return;
     }
 
-    const newCase = await createCase(
-      req.user.id,
-      req.body
-    );
+    const newCase = await createCase(req.user.id, req.body);
 
     res.status(201).json({
       success: true,
@@ -57,7 +54,7 @@ export const createCaseController = async (
  */
 export const getMyCasesController = async (
   req: Request,
-  res: Response
+  res: Response,
 ): Promise<void> => {
   try {
     if (!req.user) {
@@ -97,7 +94,7 @@ export const getMyCasesController = async (
  */
 export const getCaseByIdController = async (
   req: Request,
-  res: Response
+  res: Response,
 ): Promise<void> => {
   try {
     if (!req.user) {
@@ -118,10 +115,7 @@ export const getCaseByIdController = async (
       return;
     }
 
-    const caseRecord = await getCaseById(
-      caseId,
-      req.user.id
-    );
+    const caseRecord = await getCaseById(caseId, req.user.id);
 
     res.status(200).json({
       success: true,
@@ -139,6 +133,56 @@ export const getCaseByIdController = async (
     res.status(500).json({
       success: false,
       message: "Unable to retrieve case.",
+    });
+  }
+};
+
+/**
+ * Update an existing POR draft.
+ * PATCH /api/cases/:id
+ */
+export const updateCaseDraftController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const caseId = req.params.id;
+
+    if (!caseId || typeof caseId !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "Case ID is required.",
+      });
+      return;
+    }
+
+    const updatedCase = await updateCaseDraft(caseId, req.user.id, req.body);
+
+    res.status(200).json({
+      success: true,
+      message: "POR draft updated successfully.",
+      data: updatedCase,
+    });
+  } catch (error) {
+    if (error instanceof CaseServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to update POR draft.",
     });
   }
 };
