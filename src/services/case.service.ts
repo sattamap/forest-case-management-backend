@@ -2,8 +2,13 @@ import mongoose from "mongoose";
 
 import Case from "../models/Case.model.js";
 import { CASE_STATUSES } from "../types/case.types.js";
+import User from "../models/User.model.js";
+import { USER_ROLES } from "../types/user.types.js";
 
-import { porDraftSchema, porSubmissionSchema } from "../validators/por.validator.js";
+import {
+  porDraftSchema,
+  porSubmissionSchema,
+} from "../validators/por.validator.js";
 
 export class CaseServiceError extends Error {
   constructor(
@@ -238,4 +243,155 @@ export const submitCase = async (caseId: string, userId: string) => {
   }
 
   return submittedCase;
+};
+
+/**
+ * Verify that the Moderator supervises the Data Entry Officer
+ * who created the POR.
+ */
+const verifyAssignedModerator = async (
+  caseRecord: {
+    createdBy: mongoose.Types.ObjectId;
+  },
+  moderatorId: string,
+) => {
+  const moderator = await User.findOne({
+    _id: moderatorId,
+    role: USER_ROLES.MODERATOR,
+    isActive: true,
+  });
+
+  if (!moderator) {
+    throw new CaseServiceError("Active Moderator account not found.", 403);
+  }
+
+  const dataEntryUser = await User.findOne({
+    _id: caseRecord.createdBy,
+    role: USER_ROLES.DATA_ENTRY,
+    isActive: true,
+    moderatorId: moderator._id,
+  });
+
+  if (!dataEntryUser) {
+    throw new CaseServiceError(
+      "You are not authorized to review this POR.",
+      403,
+    );
+  }
+};
+
+/**
+ * Start reviewing a submitted POR.
+ */
+export const startCaseReview = async (caseId: string, moderatorId: string) => {
+  validateObjectId(caseId);
+
+  if (!mongoose.Types.ObjectId.isValid(moderatorId)) {
+    throw new CaseServiceError("Invalid Moderator ID.", 400);
+  }
+
+  const caseRecord = await Case.findById(caseId);
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found.", 404);
+  }
+
+  await verifyAssignedModerator(caseRecord, moderatorId);
+
+  if (caseRecord.status !== CASE_STATUSES.SUBMITTED) {
+    throw new CaseServiceError("Only submitted cases can enter review.", 400);
+  }
+
+  const updatedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      status: CASE_STATUSES.SUBMITTED,
+    },
+    {
+      $set: {
+        status: CASE_STATUSES.UNDER_REVIEW,
+      },
+      $push: {
+        reviewHistory: {
+          reviewedBy: new mongoose.Types.ObjectId(moderatorId),
+          action: "review_started",
+          comments: "",
+          reviewedAt: new Date(),
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
+
+  if (!updatedCase) {
+    throw new CaseServiceError(
+      "The case status changed. Please refresh and try again.",
+      409,
+    );
+  }
+
+  return updatedCase;
+};
+
+/**
+ * Return a POR to its creator for correction.
+ */
+export const returnCaseForCorrection = async (
+  caseId: string,
+  moderatorId: string,
+  comments: string,
+) => {
+  validateObjectId(caseId);
+
+  if (!mongoose.Types.ObjectId.isValid(moderatorId)) {
+    throw new CaseServiceError("Invalid Moderator ID.", 400);
+  }
+
+  const caseRecord = await Case.findById(caseId);
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found.", 404);
+  }
+
+  await verifyAssignedModerator(caseRecord, moderatorId);
+
+  if (caseRecord.status !== CASE_STATUSES.UNDER_REVIEW) {
+    throw new CaseServiceError("Only cases under review can be returned.", 400);
+  }
+
+  const updatedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      status: CASE_STATUSES.UNDER_REVIEW,
+    },
+    {
+      $set: {
+        status: CASE_STATUSES.RETURNED,
+      },
+      $push: {
+        reviewHistory: {
+          reviewedBy: new mongoose.Types.ObjectId(moderatorId),
+          action: "returned",
+          comments,
+          reviewedAt: new Date(),
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
+
+  if (!updatedCase) {
+    throw new CaseServiceError(
+      "The case status changed. Please refresh and try again.",
+      409,
+    );
+  }
+
+  return updatedCase;
 };

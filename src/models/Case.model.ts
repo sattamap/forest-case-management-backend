@@ -1,10 +1,38 @@
-
 import mongoose, { Schema, Document } from "mongoose";
 
 import { CASE_STATUSES } from "../types/case.types.js";
 import type { ICase } from "../types/case.types.js";
 
 export interface ICaseDocument extends ICase, Document {}
+
+const caseReviewHistorySchema = new Schema(
+  {
+    reviewedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+
+    action: {
+      type: String,
+      enum: ["review_started", "returned"],
+      required: true,
+    },
+
+    comments: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    reviewedAt: {
+      type: Date,
+      required: true,
+      default: Date.now,
+    },
+  },
+  { _id: false },
+);
 
 const caseSchema = new Schema<ICaseDocument>(
   {
@@ -51,10 +79,14 @@ const caseSchema = new Schema<ICaseDocument>(
       type: Date,
       default: null,
     },
+    reviewHistory: {
+      type: [caseReviewHistorySchema],
+      default: [],
+    },
   },
   {
     timestamps: true,
-  }
+  },
 );
 
 // Indexes for common case queries.
@@ -64,9 +96,6 @@ caseSchema.index({ assignedTo: 1, status: 1 });
 
 caseSchema.index({ status: 1, createdAt: -1 });
 
-const Case = mongoose.model<ICaseDocument>(
-  "Case",
-  caseSchema
-);
+const Case = mongoose.model<ICaseDocument>("Case", caseSchema);
 
 export default Case;

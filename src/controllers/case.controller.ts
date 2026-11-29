@@ -7,7 +7,11 @@ import {
   updateCaseDraft,
   submitCase,
   CaseServiceError,
+  startCaseReview,
+  returnCaseForCorrection,
 } from "../services/case.service.js";
+
+import { returnCaseSchema } from "../validators/case-review.validator.js";
 
 /**
  * Create a new POR draft.
@@ -234,6 +238,120 @@ export const submitCaseController = async (
     res.status(500).json({
       success: false,
       message: "Unable to submit POR case.",
+    });
+  }
+};
+
+/**
+ * Start reviewing a submitted POR.
+ * PATCH /api/cases/:id/review/start
+ */
+export const startCaseReviewController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const caseId = req.params.id;
+
+    if (!caseId || typeof caseId !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "Case ID is required.",
+      });
+      return;
+    }
+
+    const updatedCase = await startCaseReview(caseId, req.user.id);
+
+    res.status(200).json({
+      success: true,
+      message: "POR review started successfully.",
+      data: updatedCase,
+    });
+  } catch (error) {
+    if (error instanceof CaseServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to start POR review.",
+    });
+  }
+};
+
+/**
+ * Return a POR for correction.
+ * PATCH /api/cases/:id/review/return
+ */
+export const returnCaseForCorrectionController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const caseId = req.params.id;
+
+    if (!caseId || typeof caseId !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "Case ID is required.",
+      });
+      return;
+    }
+
+    const parsed = returnCaseSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: parsed.error.issues.map((issue) => issue.message).join(", "),
+      });
+      return;
+    }
+
+    const updatedCase = await returnCaseForCorrection(
+      caseId,
+      req.user.id,
+      parsed.data.comments,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "POR returned for correction successfully.",
+      data: updatedCase,
+    });
+  } catch (error) {
+    if (error instanceof CaseServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to return POR for correction.",
     });
   }
 };

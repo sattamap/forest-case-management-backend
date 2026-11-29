@@ -10,8 +10,17 @@ export const CASE_STATUSES = {
   CLOSED: "closed",
 } as const;
 
-export type CaseStatus =
-  (typeof CASE_STATUSES)[keyof typeof CASE_STATUSES];
+export interface ICaseReviewHistory {
+  reviewedBy: Types.ObjectId;
+
+  action: "review_started" | "returned";
+
+  comments: string;
+
+  reviewedAt: Date;
+}
+
+export type CaseStatus = (typeof CASE_STATUSES)[keyof typeof CASE_STATUSES];
 
 export interface ICase {
   createdBy: Types.ObjectId;
@@ -22,4 +31,6 @@ export interface ICase {
 
   status: CaseStatus;
   submittedAt: Date | null;
+
+  reviewHistory: ICaseReviewHistory[];
 }
