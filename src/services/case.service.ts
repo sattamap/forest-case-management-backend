@@ -149,8 +149,14 @@ export const updateCaseDraft = async (
     throw new CaseServiceError("Case not found or access denied.", 404);
   }
 
-  if (caseRecord.status !== CASE_STATUSES.DRAFT) {
-    throw new CaseServiceError("Only draft cases can be edited.", 400);
+  if (
+    caseRecord.status !== CASE_STATUSES.DRAFT &&
+    caseRecord.status !== CASE_STATUSES.RETURNED
+  ) {
+    throw new CaseServiceError(
+      "Only draft or returned cases can be edited.",
+      400,
+    );
   }
 
   if (input === null || typeof input !== "object" || Array.isArray(input)) {
@@ -202,8 +208,14 @@ export const submitCase = async (caseId: string, userId: string) => {
     throw new CaseServiceError("Case not found or access denied.", 404);
   }
 
-  if (caseRecord.status !== CASE_STATUSES.DRAFT) {
-    throw new CaseServiceError("Only draft cases can be submitted.", 400);
+  if (
+    caseRecord.status !== CASE_STATUSES.DRAFT &&
+    caseRecord.status !== CASE_STATUSES.RETURNED
+  ) {
+    throw new CaseServiceError(
+      "Only draft or returned cases can be submitted.",
+      400,
+    );
   }
 
   const parsedData = porSubmissionSchema.safeParse(caseRecord.formData);
@@ -220,7 +232,9 @@ export const submitCase = async (caseId: string, userId: string) => {
     {
       _id: caseId,
       createdBy: userId,
-      status: CASE_STATUSES.DRAFT,
+      status: {
+        $in: [CASE_STATUSES.DRAFT, CASE_STATUSES.RETURNED],
+      },
     },
     {
       $set: {
