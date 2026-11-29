@@ -7,6 +7,7 @@ import {
   getMyCasesController,
   getCaseByIdController,
   updateCaseDraftController,
+  submitCaseController,
 } from "../controllers/case.controller.js";
 
 const router = Router();
@@ -24,5 +25,6 @@ router.get("/my-cases", getMyCasesController);
 router.get("/:id", getCaseByIdController);
 
 router.patch("/:id", updateCaseDraftController);
+router.patch("/:id/submit", submitCaseController);
 
 export default router;

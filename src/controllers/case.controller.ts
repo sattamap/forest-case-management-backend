@@ -5,6 +5,7 @@ import {
   getMyCases,
   getCaseById,
   updateCaseDraft,
+  submitCase,
   CaseServiceError,
 } from "../services/case.service.js";
 
@@ -183,6 +184,56 @@ export const updateCaseDraftController = async (
     res.status(500).json({
       success: false,
       message: "Unable to update POR draft.",
+    });
+  }
+};
+
+/**
+ * Submit a POR case.
+ * PATCH /api/cases/:id/submit
+ */
+export const submitCaseController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const caseId = req.params.id;
+
+    if (!caseId || typeof caseId !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "Case ID is required.",
+      });
+      return;
+    }
+
+    const submittedCase = await submitCase(caseId, req.user.id);
+
+    res.status(200).json({
+      success: true,
+      message: "POR case submitted successfully.",
+      data: submittedCase,
+    });
+  } catch (error) {
+    if (error instanceof CaseServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to submit POR case.",
     });
   }
 };

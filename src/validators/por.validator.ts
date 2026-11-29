@@ -107,6 +107,18 @@ export const porFormSchema = z
 
 export type PORFormInput = z.infer<typeof porFormSchema>;
 
+/**
+ * POR submission validation.
+ *
+ * Legal provisions are completed by the Divisional Forest Officer.
+ * Forwarding information is completed at later official stages.
+ */
+export const porSubmissionSchema = porFormSchema.extend({
+  applicableLawsAndSections: z.string().trim().optional(),
+});
+
+export type PORSubmissionInput = z.infer<typeof porSubmissionSchema>;
+
 export const porDraftSchema = z
   .object({
     formNumber: z.literal("1646").optional(),

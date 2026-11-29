@@ -1,15 +1,14 @@
-
 import mongoose from "mongoose";
 
 import Case from "../models/Case.model.js";
 import { CASE_STATUSES } from "../types/case.types.js";
 
-import { porDraftSchema } from "../validators/por.validator.js";
+import { porDraftSchema, porSubmissionSchema } from "../validators/por.validator.js";
 
 export class CaseServiceError extends Error {
   constructor(
     message: string,
-    public statusCode: number
+    public statusCode: number,
   ) {
     super(message);
     this.name = "CaseServiceError";
@@ -25,10 +24,7 @@ const validateObjectId = (id: string): void => {
 /**
  * Create a POR case as a draft.
  */
-export const createCase = async (
-  userId: string,
-  input: unknown
-) => {
+export const createCase = async (userId: string, input: unknown) => {
   if (!mongoose.Types.ObjectId.isValid(userId)) {
     throw new CaseServiceError("Invalid user ID.", 400);
   }
@@ -37,10 +33,8 @@ export const createCase = async (
 
   if (!parsedData.success) {
     throw new CaseServiceError(
-      parsedData.error.issues
-        .map((issue) => issue.message)
-        .join(", "),
-      400
+      parsedData.error.issues.map((issue) => issue.message).join(", "),
+      400,
     );
   }
 
@@ -65,10 +59,7 @@ export const getMyCases = async (userId: string) => {
   }
 
   return Case.find({
-    $or: [
-      { createdBy: userId },
-      { assignedTo: userId },
-    ],
+    $or: [{ createdBy: userId }, { assignedTo: userId }],
   })
     .sort({ createdAt: -1 })
     .lean();
@@ -78,10 +69,7 @@ export const getMyCases = async (userId: string) => {
  * Get one case if the logged-in user created it
  * or is currently assigned to it.
  */
-export const getCaseById = async (
-  caseId: string,
-  userId: string
-) => {
+export const getCaseById = async (caseId: string, userId: string) => {
   validateObjectId(caseId);
 
   if (!mongoose.Types.ObjectId.isValid(userId)) {
@@ -90,23 +78,15 @@ export const getCaseById = async (
 
   const caseRecord = await Case.findOne({
     _id: caseId,
-    $or: [
-      { createdBy: userId },
-      { assignedTo: userId },
-    ],
+    $or: [{ createdBy: userId }, { assignedTo: userId }],
   });
 
   if (!caseRecord) {
-    throw new CaseServiceError(
-      "Case not found or access denied.",
-      404
-    );
+    throw new CaseServiceError("Case not found or access denied.", 404);
   }
 
   return caseRecord;
 };
-
-
 
 /**
  * Merge nested draft data.
@@ -114,7 +94,7 @@ export const getCaseById = async (
  */
 const mergeDraftData = (
   existing: Record<string, unknown>,
-  updates: Record<string, unknown>
+  updates: Record<string, unknown>,
 ): Record<string, unknown> => {
   const result = { ...existing };
 
@@ -131,7 +111,7 @@ const mergeDraftData = (
     ) {
       result[key] = mergeDraftData(
         currentValue as Record<string, unknown>,
-        value as Record<string, unknown>
+        value as Record<string, unknown>,
       );
     } else {
       result[key] = value;
@@ -147,7 +127,7 @@ const mergeDraftData = (
 export const updateCaseDraft = async (
   caseId: string,
   userId: string,
-  input: unknown
+  input: unknown,
 ) => {
   validateObjectId(caseId);
 
@@ -161,46 +141,33 @@ export const updateCaseDraft = async (
   });
 
   if (!caseRecord) {
-    throw new CaseServiceError(
-      "Case not found or access denied.",
-      404
-    );
+    throw new CaseServiceError("Case not found or access denied.", 404);
   }
 
   if (caseRecord.status !== CASE_STATUSES.DRAFT) {
-    throw new CaseServiceError(
-      "Only draft cases can be edited.",
-      400
-    );
+    throw new CaseServiceError("Only draft cases can be edited.", 400);
   }
 
-  if (
-    input === null ||
-    typeof input !== "object" ||
-    Array.isArray(input)
-  ) {
-    throw new CaseServiceError(
-      "Invalid POR draft data.",
-      400
-    );
+  if (input === null || typeof input !== "object" || Array.isArray(input)) {
+    throw new CaseServiceError("Invalid POR draft data.", 400);
   }
 
-  const existingData = caseRecord.formData as unknown as
-    Record<string, unknown>;
+  const existingData = caseRecord.formData as unknown as Record<
+    string,
+    unknown
+  >;
 
   const mergedData = mergeDraftData(
     existingData,
-    input as Record<string, unknown>
+    input as Record<string, unknown>,
   );
 
   const parsedData = porDraftSchema.safeParse(mergedData);
 
   if (!parsedData.success) {
     throw new CaseServiceError(
-      parsedData.error.issues
-        .map((issue) => issue.message)
-        .join(", "),
-      400
+      parsedData.error.issues.map((issue) => issue.message).join(", "),
+      400,
     );
   }
 
@@ -209,4 +176,66 @@ export const updateCaseDraft = async (
   await caseRecord.save();
 
   return caseRecord;
+};
+
+/**
+ * Submit a completed POR case.
+ */
+export const submitCase = async (caseId: string, userId: string) => {
+  validateObjectId(caseId);
+
+  if (!mongoose.Types.ObjectId.isValid(userId)) {
+    throw new CaseServiceError("Invalid user ID.", 400);
+  }
+
+  const caseRecord = await Case.findOne({
+    _id: caseId,
+    createdBy: userId,
+  });
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found or access denied.", 404);
+  }
+
+  if (caseRecord.status !== CASE_STATUSES.DRAFT) {
+    throw new CaseServiceError("Only draft cases can be submitted.", 400);
+  }
+
+  const parsedData = porSubmissionSchema.safeParse(caseRecord.formData);
+
+  if (!parsedData.success) {
+    throw new CaseServiceError(
+      parsedData.error.issues.map((issue) => issue.message).join(", "),
+      400,
+    );
+  }
+
+  // Atomically submit only if the case is still a draft.
+  const submittedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      createdBy: userId,
+      status: CASE_STATUSES.DRAFT,
+    },
+    {
+      $set: {
+        formData: parsedData.data,
+        status: CASE_STATUSES.SUBMITTED,
+        submittedAt: new Date(),
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
+
+  if (!submittedCase) {
+    throw new CaseServiceError(
+      "The case could not be submitted. It may have already been submitted.",
+      409,
+    );
+  }
+
+  return submittedCase;
 };
