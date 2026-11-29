@@ -1,0 +1,144 @@
+
+import type { Request, Response } from "express";
+
+import {
+  createCase,
+  getMyCases,
+  getCaseById,
+  CaseServiceError,
+} from "../services/case.service.js";
+
+/**
+ * Create a new POR draft.
+ * POST /api/cases
+ */
+export const createCaseController = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const newCase = await createCase(
+      req.user.id,
+      req.body
+    );
+
+    res.status(201).json({
+      success: true,
+      message: "POR draft created successfully.",
+      data: newCase,
+    });
+  } catch (error) {
+    if (error instanceof CaseServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to create POR draft.",
+    });
+  }
+};
+
+/**
+ * Get cases created by or assigned to the logged-in user.
+ * GET /api/cases/my-cases
+ */
+export const getMyCasesController = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const cases = await getMyCases(req.user.id);
+
+    res.status(200).json({
+      success: true,
+      count: cases.length,
+      data: cases,
+    });
+  } catch (error) {
+    if (error instanceof CaseServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to retrieve cases.",
+    });
+  }
+};
+
+/**
+ * Get one case by ID.
+ * GET /api/cases/:id
+ */
+export const getCaseByIdController = async (
+  req: Request,
+  res: Response
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const caseId = req.params.id;
+
+    if (!caseId || typeof caseId !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "Case ID is required.",
+      });
+      return;
+    }
+
+    const caseRecord = await getCaseById(
+      caseId,
+      req.user.id
+    );
+
+    res.status(200).json({
+      success: true,
+      data: caseRecord,
+    });
+  } catch (error) {
+    if (error instanceof CaseServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Unable to retrieve case.",
+    });
+  }
+};
