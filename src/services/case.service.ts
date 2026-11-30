@@ -1,8 +1,10 @@
+
 import mongoose from "mongoose";
 
 import Case from "../models/Case.model.js";
-import { CASE_STATUSES } from "../types/case.types.js";
 import User from "../models/User.model.js";
+
+import { CASE_STATUSES } from "../types/case.types.js";
 import { USER_ROLES } from "../types/user.types.js";
 
 import {
@@ -50,6 +52,15 @@ export const createCase = async (userId: string, input: unknown) => {
     formVersion: 1,
     status: CASE_STATUSES.DRAFT,
     submittedAt: null,
+
+    history: [
+      {
+        performedBy: new mongoose.Types.ObjectId(userId),
+        action: "created",
+        comments: "POR case created.",
+        performedAt: new Date(),
+      },
+    ],
   });
 
   return newCase;
@@ -127,7 +138,7 @@ const mergeDraftData = (
 };
 
 /**
- * Update an existing POR draft.
+ * Update an existing POR draft or returned case.
  */
 export const updateCaseDraft = async (
   caseId: string,
@@ -182,15 +193,48 @@ export const updateCaseDraft = async (
     );
   }
 
-  caseRecord.formData = parsedData.data as typeof caseRecord.formData;
+  // Update only if the case is still editable.
+  // This prevents an edit from overwriting a simultaneous submission.
+  const updatedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      createdBy: userId,
+      status: {
+        $in: [CASE_STATUSES.DRAFT, CASE_STATUSES.RETURNED],
+      },
+    },
+    {
+      $set: {
+        formData: parsedData.data,
+      },
+      $push: {
+        history: {
+          performedBy: new mongoose.Types.ObjectId(userId),
+          action: "updated",
+          comments: "POR case information updated.",
+          performedAt: new Date(),
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
 
-  await caseRecord.save();
+  if (!updatedCase) {
+    throw new CaseServiceError(
+      "The case status changed. Please refresh and try again.",
+      409,
+    );
+  }
 
-  return caseRecord;
+  return updatedCase;
 };
 
 /**
  * Submit a completed POR case.
+ * Supports both first submission and resubmission after correction.
  */
 export const submitCase = async (caseId: string, userId: string) => {
   validateObjectId(caseId);
@@ -227,8 +271,9 @@ export const submitCase = async (caseId: string, userId: string) => {
     );
   }
 
-  // Atomically submit only if the case is still a draft.
-  const submittedCase = await Case.findOneAndUpdate(
+  const isResubmission = caseRecord.status === CASE_STATUSES.RETURNED;
+
+  const updatedCase = await Case.findOneAndUpdate(
     {
       _id: caseId,
       createdBy: userId,
@@ -242,6 +287,16 @@ export const submitCase = async (caseId: string, userId: string) => {
         status: CASE_STATUSES.SUBMITTED,
         submittedAt: new Date(),
       },
+      $push: {
+        history: {
+          performedBy: new mongoose.Types.ObjectId(userId),
+          action: isResubmission ? "resubmitted" : "submitted",
+          comments: isResubmission
+            ? "POR case corrected and resubmitted."
+            : "POR case submitted for review.",
+          performedAt: new Date(),
+        },
+      },
     },
     {
       new: true,
@@ -249,14 +304,14 @@ export const submitCase = async (caseId: string, userId: string) => {
     },
   );
 
-  if (!submittedCase) {
+  if (!updatedCase) {
     throw new CaseServiceError(
       "The case could not be submitted. It may have already been submitted.",
       409,
     );
   }
 
-  return submittedCase;
+  return updatedCase;
 };
 
 /**
@@ -316,6 +371,9 @@ export const startCaseReview = async (caseId: string, moderatorId: string) => {
     throw new CaseServiceError("Only submitted cases can enter review.", 400);
   }
 
+  const now = new Date();
+  const moderatorObjectId = new mongoose.Types.ObjectId(moderatorId);
+
   const updatedCase = await Case.findOneAndUpdate(
     {
       _id: caseId,
@@ -327,10 +385,16 @@ export const startCaseReview = async (caseId: string, moderatorId: string) => {
       },
       $push: {
         reviewHistory: {
-          reviewedBy: new mongoose.Types.ObjectId(moderatorId),
+          reviewedBy: moderatorObjectId,
           action: "review_started",
           comments: "",
-          reviewedAt: new Date(),
+          reviewedAt: now,
+        },
+        history: {
+          performedBy: moderatorObjectId,
+          action: "review_started",
+          comments: "Moderator started reviewing the POR case.",
+          performedAt: now,
         },
       },
     },
@@ -376,6 +440,9 @@ export const returnCaseForCorrection = async (
     throw new CaseServiceError("Only cases under review can be returned.", 400);
   }
 
+  const now = new Date();
+  const moderatorObjectId = new mongoose.Types.ObjectId(moderatorId);
+
   const updatedCase = await Case.findOneAndUpdate(
     {
       _id: caseId,
@@ -387,10 +454,16 @@ export const returnCaseForCorrection = async (
       },
       $push: {
         reviewHistory: {
-          reviewedBy: new mongoose.Types.ObjectId(moderatorId),
+          reviewedBy: moderatorObjectId,
           action: "returned",
           comments,
-          reviewedAt: new Date(),
+          reviewedAt: now,
+        },
+        history: {
+          performedBy: moderatorObjectId,
+          action: "returned",
+          comments,
+          performedAt: now,
         },
       },
     },

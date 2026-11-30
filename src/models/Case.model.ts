@@ -1,3 +1,4 @@
+
 import mongoose, { Schema, Document } from "mongoose";
 
 import { CASE_STATUSES } from "../types/case.types.js";
@@ -5,6 +6,9 @@ import type { ICase } from "../types/case.types.js";
 
 export interface ICaseDocument extends ICase, Document {}
 
+/**
+ * Existing Moderator review history schema.
+ */
 const caseReviewHistorySchema = new Schema(
   {
     reviewedBy: {
@@ -31,7 +35,50 @@ const caseReviewHistorySchema = new Schema(
       default: Date.now,
     },
   },
-  { _id: false },
+  {
+    _id: false,
+  },
+);
+
+/**
+ * Unified case lifecycle history schema.
+ */
+const caseHistorySchema = new Schema(
+  {
+    performedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+
+    action: {
+      type: String,
+      enum: [
+        "created",
+        "updated",
+        "submitted",
+        "review_started",
+        "returned",
+        "resubmitted",
+      ],
+      required: true,
+    },
+
+    comments: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    performedAt: {
+      type: Date,
+      required: true,
+      default: Date.now,
+    },
+  },
+  {
+    _id: false,
+  },
 );
 
 const caseSchema = new Schema<ICaseDocument>(
@@ -74,13 +121,21 @@ const caseSchema = new Schema<ICaseDocument>(
       required: true,
     },
 
-    // Date and time when the case is formally submitted.
+    // Date and time when the case was formally submitted.
     submittedAt: {
       type: Date,
       default: null,
     },
+
+    // Existing Moderator review history.
     reviewHistory: {
       type: [caseReviewHistorySchema],
+      default: [],
+    },
+
+    // Unified case lifecycle history.
+    history: {
+      type: [caseHistorySchema],
       default: [],
     },
   },
@@ -91,9 +146,7 @@ const caseSchema = new Schema<ICaseDocument>(
 
 // Indexes for common case queries.
 caseSchema.index({ createdBy: 1, createdAt: -1 });
-
 caseSchema.index({ assignedTo: 1, status: 1 });
-
 caseSchema.index({ status: 1, createdAt: -1 });
 
 const Case = mongoose.model<ICaseDocument>("Case", caseSchema);
