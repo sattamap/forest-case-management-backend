@@ -1,4 +1,3 @@
-
 import mongoose from "mongoose";
 
 import Case from "../models/Case.model.js";
@@ -481,4 +480,35 @@ export const returnCaseForCorrection = async (
   }
 
   return updatedCase;
+};
+
+/**
+ * Get the complete activity history of a POR case.
+ *
+ * Only the original creator or currently assigned user
+ * can view the case history.
+ */
+export const getCaseHistory = async (caseId: string, userId: string) => {
+  validateObjectId(caseId);
+
+  if (!mongoose.Types.ObjectId.isValid(userId)) {
+    throw new CaseServiceError("Invalid user ID.", 400);
+  }
+
+  const caseRecord = await Case.findOne({
+    _id: caseId,
+    $or: [{ createdBy: userId }, { assignedTo: userId }],
+  })
+    .select("history createdBy assignedTo")
+    .populate({
+      path: "history.performedBy",
+      select: "name email role",
+    })
+    .lean();
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found or access denied.", 404);
+  }
+
+  return caseRecord.history;
 };

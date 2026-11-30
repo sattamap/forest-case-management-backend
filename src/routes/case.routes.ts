@@ -5,6 +5,7 @@ import { protect } from "../middleware/auth.middleware.js";
 import {
   createCaseController,
   getMyCasesController,
+  getCaseHistoryController,
   getCaseByIdController,
   updateCaseDraftController,
   submitCaseController,
@@ -25,6 +26,8 @@ router.post("/", createCaseController);
 
 // Retrieve the logged-in user's cases.
 router.get("/my-cases", getMyCasesController);
+
+router.get("/:id/history", getCaseHistoryController);
 
 // Retrieve one case.
 router.get("/:id", getCaseByIdController);

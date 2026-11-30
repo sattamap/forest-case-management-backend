@@ -9,6 +9,7 @@ import {
   CaseServiceError,
   startCaseReview,
   returnCaseForCorrection,
+  getCaseHistory,
 } from "../services/case.service.js";
 
 import { returnCaseSchema } from "../validators/case-review.validator.js";
@@ -352,6 +353,55 @@ export const returnCaseForCorrectionController = async (
     res.status(500).json({
       success: false,
       message: "Unable to return POR for correction.",
+    });
+  }
+};
+
+/**
+ * Get the activity history of a POR case.
+ */
+export const getCaseHistoryController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const caseId = req.params.id;
+
+    if (!caseId || typeof caseId !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "Invalid case ID.",
+      });
+      return;
+    }
+
+    const history = await getCaseHistory(caseId, req.user.id);
+
+    res.status(200).json({
+      success: true,
+      message: "Case history retrieved successfully.",
+      data: history,
+    });
+  } catch (error) {
+    if (error instanceof CaseServiceError) {
+      res.status(error.statusCode).json({
+        success: false,
+        message: error.message,
+      });
+      return;
+    }
+
+    res.status(500).json({
+      success: false,
+      message: "Failed to retrieve case history.",
     });
   }
 };
