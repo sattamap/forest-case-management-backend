@@ -1,10 +1,20 @@
 
-import mongoose, { Schema, Document } from "mongoose";
+import mongoose, {
+  Schema,
+  type HydratedDocument,
+} from "mongoose";
 
-import { CASE_STATUSES } from "../types/case.types.js";
+import {
+  CASE_STATUSES,
+  REVIEW_LEVELS,
+  ADMINISTRATIVE_REVIEW_STATUSES,
+  OFFICIAL_APPROVAL_STATUSES,
+} from "../types/case.types.js";
+
 import type { ICase } from "../types/case.types.js";
 
-export interface ICaseDocument extends ICase, Document {}
+// Mongoose hydrated document type.
+export type ICaseDocument = HydratedDocument<ICase>;
 
 /**
  * Existing Moderator review history schema.
@@ -35,13 +45,11 @@ const caseReviewHistorySchema = new Schema(
       default: Date.now,
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
 
 /**
- * Unified case lifecycle history schema.
+ * Unified case activity history schema.
  */
 const caseHistorySchema = new Schema(
   {
@@ -60,6 +68,10 @@ const caseHistorySchema = new Schema(
         "review_started",
         "returned",
         "resubmitted",
+        "forwarded",
+        "administrative_review_completed",
+        "officially_forwarded",
+        "reopened",
       ],
       required: true,
     },
@@ -76,14 +88,38 @@ const caseHistorySchema = new Schema(
       default: Date.now,
     },
   },
-  {
-    _id: false,
-  },
+  { _id: false },
 );
 
-const caseSchema = new Schema<ICaseDocument>(
+/**
+ * Case reopening history schema.
+ */
+const caseReopenHistorySchema = new Schema(
   {
-    // User who originally created the POR case.
+    reopenedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+
+    reason: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+
+    reopenedAt: {
+      type: Date,
+      required: true,
+      default: Date.now,
+    },
+  },
+  { _id: false },
+);
+
+const caseSchema = new Schema<ICase>(
+  {
+    // Original Data Entry Officer.
     createdBy: {
       type: Schema.Types.ObjectId,
       ref: "User",
@@ -91,21 +127,19 @@ const caseSchema = new Schema<ICaseDocument>(
       immutable: true,
     },
 
-    // Officer currently assigned to handle the case.
+    // Currently assigned officer.
     assignedTo: {
       type: Schema.Types.ObjectId,
       ref: "User",
       default: null,
     },
 
-    // Complete Bangladesh Form No. 1646 data.
-    // The structure is validated by Zod before saving.
+    // Bangladesh Form No. 1646 data.
     formData: {
       type: Schema.Types.Mixed,
       required: true,
     },
 
-    // Version of the POR form structure.
     formVersion: {
       type: Number,
       required: true,
@@ -113,7 +147,7 @@ const caseSchema = new Schema<ICaseDocument>(
       min: 1,
     },
 
-    // Case workflow status.
+    // Main workflow status.
     status: {
       type: String,
       enum: Object.values(CASE_STATUSES),
@@ -121,10 +155,32 @@ const caseSchema = new Schema<ICaseDocument>(
       required: true,
     },
 
-    // Date and time when the case was formally submitted.
     submittedAt: {
       type: Date,
       default: null,
+    },
+
+    // Current review level.
+    reviewLevel: {
+      type: String,
+      enum: [...Object.values(REVIEW_LEVELS), null],
+      default: null,
+    },
+
+    // Internal administrative review status.
+    administrativeReviewStatus: {
+      type: String,
+      enum: Object.values(ADMINISTRATIVE_REVIEW_STATUSES),
+      default: ADMINISTRATIVE_REVIEW_STATUSES.PENDING,
+      required: true,
+    },
+
+    // Separate official approval status.
+    officialApprovalStatus: {
+      type: String,
+      enum: Object.values(OFFICIAL_APPROVAL_STATUSES),
+      default: OFFICIAL_APPROVAL_STATUSES.NOT_FORWARDED,
+      required: true,
     },
 
     // Existing Moderator review history.
@@ -133,9 +189,15 @@ const caseSchema = new Schema<ICaseDocument>(
       default: [],
     },
 
-    // Unified case lifecycle history.
+    // Unified case activity history.
     history: {
       type: [caseHistorySchema],
+      default: [],
+    },
+
+    // Case reopening history.
+    reopenHistory: {
+      type: [caseReopenHistorySchema],
       default: [],
     },
   },
@@ -144,11 +206,22 @@ const caseSchema = new Schema<ICaseDocument>(
   },
 );
 
-// Indexes for common case queries.
+// Common query indexes.
 caseSchema.index({ createdBy: 1, createdAt: -1 });
 caseSchema.index({ assignedTo: 1, status: 1 });
 caseSchema.index({ status: 1, createdAt: -1 });
 
-const Case = mongoose.model<ICaseDocument>("Case", caseSchema);
+// Workflow indexes.
+caseSchema.index({ reviewLevel: 1, status: 1 });
+caseSchema.index({
+  administrativeReviewStatus: 1,
+  createdAt: -1,
+});
+caseSchema.index({
+  officialApprovalStatus: 1,
+  createdAt: -1,
+});
+
+const Case = mongoose.model<ICase>("Case", caseSchema);
 
 export default Case;

@@ -3,8 +3,17 @@ import mongoose from "mongoose";
 import Case from "../models/Case.model.js";
 import User from "../models/User.model.js";
 
-import { CASE_STATUSES } from "../types/case.types.js";
+import {
+  CASE_STATUSES,
+  REVIEW_LEVELS,
+  ADMINISTRATIVE_REVIEW_STATUSES,
+  OFFICIAL_APPROVAL_STATUSES,
+} from "../types/case.types.js";
+
+import type { ReviewLevel } from "../types/case.types.js";
+
 import { USER_ROLES } from "../types/user.types.js";
+import type { UserRole } from "../types/user.types.js";
 
 import {
   porDraftSchema,
@@ -27,12 +36,206 @@ const validateObjectId = (id: string): void => {
   }
 };
 
+const validateUserId = (id: string): void => {
+  if (!mongoose.Types.ObjectId.isValid(id)) {
+    throw new CaseServiceError("Invalid user ID.", 400);
+  }
+};
+
+/**
+ * Safely retrieve the MongoDB ObjectId from a Mongoose User document.
+ */
+const getUserObjectId = (user: {
+  get: (path: string) => unknown;
+}): mongoose.Types.ObjectId => {
+  const id = user.get("_id");
+
+  if (!(id instanceof mongoose.Types.ObjectId)) {
+    throw new CaseServiceError("Unable to retrieve user ID.", 500);
+  }
+
+  return id;
+};
+
+/**
+ * Get the case access filter based on user hierarchy.
+ *
+ * Super Admin: all cases.
+ * Admin: cases created under their Admin hierarchy.
+ * Moderator: cases created by their Data Entry Officers.
+ * Data Entry: own cases.
+ */
+const getCaseAccessFilter = async (
+  userId: string,
+): Promise<Record<string, unknown>> => {
+  validateUserId(userId);
+
+  const user = await User.findById(userId).select("_id role isActive");
+
+  if (!user || !user.isActive) {
+    throw new CaseServiceError("Active user account not found.", 403);
+  }
+
+  if (user.role === USER_ROLES.SUPER_ADMIN) {
+    return {};
+  }
+
+  if (user.role === USER_ROLES.ADMIN) {
+    const dataEntryIds = await User.find({
+      role: USER_ROLES.DATA_ENTRY,
+      adminId: user._id,
+    }).distinct("_id");
+
+    return {
+      $or: [{ createdBy: { $in: dataEntryIds } }, { assignedTo: user._id }],
+    };
+  }
+
+  if (user.role === USER_ROLES.MODERATOR) {
+    const dataEntryIds = await User.find({
+      role: USER_ROLES.DATA_ENTRY,
+      moderatorId: user._id,
+    }).distinct("_id");
+
+    return {
+      $or: [{ createdBy: { $in: dataEntryIds } }, { assignedTo: user._id }],
+    };
+  }
+
+  if (user.role === USER_ROLES.DATA_ENTRY) {
+    return {
+      $or: [{ createdBy: user._id }, { assignedTo: user._id }],
+    };
+  }
+
+  throw new CaseServiceError("You are not authorized to access cases.", 403);
+};
+
+/**
+ * Get the creator and reviewer information for a case.
+ */
+const getCaseOwner = async (createdBy: mongoose.Types.ObjectId) => {
+  const owner = await User.findById(createdBy).select(
+    "_id name role isActive adminId moderatorId",
+  );
+
+  if (!owner || owner.role !== USER_ROLES.DATA_ENTRY) {
+    throw new CaseServiceError(
+      "The original Data Entry Officer could not be found.",
+      404,
+    );
+  }
+
+  return owner;
+};
+
+/**
+ * Verify that the logged-in reviewer is authorized
+ * for the case's current review level.
+ */
+const verifyCaseReviewer = async (
+  caseRecord: {
+    createdBy: mongoose.Types.ObjectId;
+    assignedTo: mongoose.Types.ObjectId | null;
+    reviewLevel: ReviewLevel | null;
+  },
+  reviewerId: string,
+) => {
+  const reviewer = await User.findOne({
+    _id: reviewerId,
+    isActive: true,
+  }).select("_id name email role adminId moderatorId");
+
+  if (!reviewer) {
+    throw new CaseServiceError("Active reviewer account not found.", 403);
+  }
+
+  const owner = await getCaseOwner(caseRecord.createdBy);
+
+  if (caseRecord.assignedTo?.toString() !== reviewerId) {
+    throw new CaseServiceError("This case is not assigned to you.", 403);
+  }
+
+  if (reviewer.role === USER_ROLES.MODERATOR) {
+    if (
+      caseRecord.reviewLevel !== REVIEW_LEVELS.MODERATOR ||
+      owner.moderatorId?.toString() !== reviewerId
+    ) {
+      throw new CaseServiceError(
+        "You are not authorized to review this case.",
+        403,
+      );
+    }
+  } else if (reviewer.role === USER_ROLES.ADMIN) {
+    if (
+      caseRecord.reviewLevel !== REVIEW_LEVELS.ADMIN ||
+      owner.adminId?.toString() !== reviewerId
+    ) {
+      throw new CaseServiceError(
+        "You are not authorized to review this case.",
+        403,
+      );
+    }
+  } else if (reviewer.role === USER_ROLES.SUPER_ADMIN) {
+    if (caseRecord.reviewLevel !== REVIEW_LEVELS.SUPER_ADMIN) {
+      throw new CaseServiceError(
+        "You are not authorized to review this case.",
+        403,
+      );
+    }
+  } else {
+    throw new CaseServiceError("This user role cannot review POR cases.", 403);
+  }
+
+  return { reviewer, owner };
+};
+
+/**
+ * Find an active reviewer at the requested level.
+ */
+const findActiveReviewer = async (
+  id: mongoose.Types.ObjectId | null,
+  role: UserRole,
+) => {
+  if (!id) {
+    throw new CaseServiceError(
+      `No assigned ${role} was found for this case.`,
+      400,
+    );
+  }
+
+  const reviewer = await User.findOne({
+    _id: id,
+    role,
+    isActive: true,
+  });
+
+  if (!reviewer) {
+    throw new CaseServiceError(
+      `The assigned ${role} account is unavailable.`,
+      400,
+    );
+  }
+
+  return reviewer;
+};
 /**
  * Create a POR case as a draft.
  */
 export const createCase = async (userId: string, input: unknown) => {
-  if (!mongoose.Types.ObjectId.isValid(userId)) {
-    throw new CaseServiceError("Invalid user ID.", 400);
+  validateUserId(userId);
+
+  const creator = await User.findOne({
+    _id: userId,
+    role: USER_ROLES.DATA_ENTRY,
+    isActive: true,
+  });
+
+  if (!creator) {
+    throw new CaseServiceError(
+      "Only an active Data Entry Officer can create a POR case.",
+      403,
+    );
   }
 
   const parsedData = porDraftSchema.safeParse(input);
@@ -44,20 +247,31 @@ export const createCase = async (userId: string, input: unknown) => {
     );
   }
 
+  const now = new Date();
+
   const newCase = await Case.create({
-    createdBy: new mongoose.Types.ObjectId(userId),
+    createdBy: creator._id,
     assignedTo: null,
     formData: parsedData.data,
     formVersion: 1,
     status: CASE_STATUSES.DRAFT,
     submittedAt: null,
 
+    reviewLevel: null,
+
+    administrativeReviewStatus: ADMINISTRATIVE_REVIEW_STATUSES.PENDING,
+
+    officialApprovalStatus: OFFICIAL_APPROVAL_STATUSES.NOT_FORWARDED,
+
+    reviewHistory: [],
+    reopenHistory: [],
+
     history: [
       {
-        performedBy: new mongoose.Types.ObjectId(userId),
+        performedBy: creator._id,
         action: "created",
         comments: "POR case created.",
-        performedAt: new Date(),
+        performedAt: now,
       },
     ],
   });
@@ -66,34 +280,26 @@ export const createCase = async (userId: string, input: unknown) => {
 };
 
 /**
- * Get cases created by or assigned to the logged-in user.
+ * Get cases accessible to the logged-in user.
  */
 export const getMyCases = async (userId: string) => {
-  if (!mongoose.Types.ObjectId.isValid(userId)) {
-    throw new CaseServiceError("Invalid user ID.", 400);
-  }
+  const accessFilter = await getCaseAccessFilter(userId);
 
-  return Case.find({
-    $or: [{ createdBy: userId }, { assignedTo: userId }],
-  })
-    .sort({ createdAt: -1 })
-    .lean();
+  return Case.find(accessFilter).sort({ createdAt: -1 }).lean();
 };
 
 /**
- * Get one case if the logged-in user created it
- * or is currently assigned to it.
+ * Get one case if the logged-in user has access
+ * through their hierarchy or current assignment.
  */
 export const getCaseById = async (caseId: string, userId: string) => {
   validateObjectId(caseId);
 
-  if (!mongoose.Types.ObjectId.isValid(userId)) {
-    throw new CaseServiceError("Invalid user ID.", 400);
-  }
+  const accessFilter = await getCaseAccessFilter(userId);
 
   const caseRecord = await Case.findOne({
     _id: caseId,
-    $or: [{ createdBy: userId }, { assignedTo: userId }],
+    ...accessFilter,
   });
 
   if (!caseRecord) {
@@ -137,7 +343,7 @@ const mergeDraftData = (
 };
 
 /**
- * Update an existing POR draft or returned case.
+ * Update a draft or a case routed back to Data Entry.
  */
 export const updateCaseDraft = async (
   caseId: string,
@@ -145,10 +351,7 @@ export const updateCaseDraft = async (
   input: unknown,
 ) => {
   validateObjectId(caseId);
-
-  if (!mongoose.Types.ObjectId.isValid(userId)) {
-    throw new CaseServiceError("Invalid user ID.", 400);
-  }
+  validateUserId(userId);
 
   const caseRecord = await Case.findOne({
     _id: caseId,
@@ -159,12 +362,16 @@ export const updateCaseDraft = async (
     throw new CaseServiceError("Case not found or access denied.", 404);
   }
 
-  if (
-    caseRecord.status !== CASE_STATUSES.DRAFT &&
-    caseRecord.status !== CASE_STATUSES.RETURNED
-  ) {
+  const isDraft = caseRecord.status === CASE_STATUSES.DRAFT;
+
+  const isReturnedToDataEntry =
+    caseRecord.status === CASE_STATUSES.RETURNED &&
+    caseRecord.reviewLevel === null &&
+    caseRecord.assignedTo?.toString() === userId;
+
+  if (!isDraft && !isReturnedToDataEntry) {
     throw new CaseServiceError(
-      "Only draft or returned cases can be edited.",
+      "This case is not currently available for Data Entry correction.",
       400,
     );
   }
@@ -192,16 +399,16 @@ export const updateCaseDraft = async (
     );
   }
 
-  // Update only if the case is still editable.
-  // This prevents an edit from overwriting a simultaneous submission.
+  const updateFilter = {
+    _id: caseId,
+    createdBy: userId,
+    status: isDraft ? CASE_STATUSES.DRAFT : CASE_STATUSES.RETURNED,
+    reviewLevel: null,
+    ...(isReturnedToDataEntry ? { assignedTo: userId } : {}),
+  };
+
   const updatedCase = await Case.findOneAndUpdate(
-    {
-      _id: caseId,
-      createdBy: userId,
-      status: {
-        $in: [CASE_STATUSES.DRAFT, CASE_STATUSES.RETURNED],
-      },
-    },
+    updateFilter,
     {
       $set: {
         formData: parsedData.data,
@@ -232,15 +439,12 @@ export const updateCaseDraft = async (
 };
 
 /**
- * Submit a completed POR case.
- * Supports both first submission and resubmission after correction.
+ * Submit a new draft or resubmit a case returned
+ * to the Data Entry Officer.
  */
 export const submitCase = async (caseId: string, userId: string) => {
   validateObjectId(caseId);
-
-  if (!mongoose.Types.ObjectId.isValid(userId)) {
-    throw new CaseServiceError("Invalid user ID.", 400);
-  }
+  validateUserId(userId);
 
   const caseRecord = await Case.findOne({
     _id: caseId,
@@ -251,15 +455,37 @@ export const submitCase = async (caseId: string, userId: string) => {
     throw new CaseServiceError("Case not found or access denied.", 404);
   }
 
-  if (
-    caseRecord.status !== CASE_STATUSES.DRAFT &&
-    caseRecord.status !== CASE_STATUSES.RETURNED
-  ) {
+  const isDraft = caseRecord.status === CASE_STATUSES.DRAFT;
+
+  const isResubmission =
+    caseRecord.status === CASE_STATUSES.RETURNED &&
+    caseRecord.reviewLevel === null &&
+    caseRecord.assignedTo?.toString() === userId;
+
+  if (!isDraft && !isResubmission) {
     throw new CaseServiceError(
-      "Only draft or returned cases can be submitted.",
+      "Only a draft or a case returned to Data Entry can be submitted.",
       400,
     );
   }
+
+  const creator = await User.findOne({
+    _id: userId,
+    role: USER_ROLES.DATA_ENTRY,
+    isActive: true,
+  });
+
+  if (!creator) {
+    throw new CaseServiceError(
+      "Active Data Entry Officer account not found.",
+      403,
+    );
+  }
+
+  const moderator = await findActiveReviewer(
+    creator.moderatorId,
+    USER_ROLES.MODERATOR,
+  );
 
   const parsedData = porSubmissionSchema.safeParse(caseRecord.formData);
 
@@ -270,30 +496,35 @@ export const submitCase = async (caseId: string, userId: string) => {
     );
   }
 
-  const isResubmission = caseRecord.status === CASE_STATUSES.RETURNED;
+  const now = new Date();
+
+  const submitFilter = {
+    _id: caseId,
+    createdBy: userId,
+    status: isDraft ? CASE_STATUSES.DRAFT : CASE_STATUSES.RETURNED,
+    reviewLevel: null,
+    ...(isResubmission ? { assignedTo: userId } : {}),
+  };
 
   const updatedCase = await Case.findOneAndUpdate(
-    {
-      _id: caseId,
-      createdBy: userId,
-      status: {
-        $in: [CASE_STATUSES.DRAFT, CASE_STATUSES.RETURNED],
-      },
-    },
+    submitFilter,
     {
       $set: {
         formData: parsedData.data,
         status: CASE_STATUSES.SUBMITTED,
-        submittedAt: new Date(),
+        reviewLevel: REVIEW_LEVELS.MODERATOR,
+        assignedTo: moderator._id,
+        submittedAt: now,
+        administrativeReviewStatus: ADMINISTRATIVE_REVIEW_STATUSES.IN_PROGRESS,
       },
       $push: {
         history: {
-          performedBy: new mongoose.Types.ObjectId(userId),
+          performedBy: creator._id,
           action: isResubmission ? "resubmitted" : "submitted",
           comments: isResubmission
-            ? "POR case corrected and resubmitted."
-            : "POR case submitted for review.",
-          performedAt: new Date(),
+            ? "POR case corrected and resubmitted to Moderator."
+            : "POR case submitted for initial review.",
+          performedAt: now,
         },
       },
     },
@@ -305,7 +536,7 @@ export const submitCase = async (caseId: string, userId: string) => {
 
   if (!updatedCase) {
     throw new CaseServiceError(
-      "The case could not be submitted. It may have already been submitted.",
+      "The case status changed. Please refresh and try again.",
       409,
     );
   }
@@ -314,49 +545,12 @@ export const submitCase = async (caseId: string, userId: string) => {
 };
 
 /**
- * Verify that the Moderator supervises the Data Entry Officer
- * who created the POR.
+ * Start reviewing a submitted case.
+ * Supports Moderator, Admin and Super Admin.
  */
-const verifyAssignedModerator = async (
-  caseRecord: {
-    createdBy: mongoose.Types.ObjectId;
-  },
-  moderatorId: string,
-) => {
-  const moderator = await User.findOne({
-    _id: moderatorId,
-    role: USER_ROLES.MODERATOR,
-    isActive: true,
-  });
-
-  if (!moderator) {
-    throw new CaseServiceError("Active Moderator account not found.", 403);
-  }
-
-  const dataEntryUser = await User.findOne({
-    _id: caseRecord.createdBy,
-    role: USER_ROLES.DATA_ENTRY,
-    isActive: true,
-    moderatorId: moderator._id,
-  });
-
-  if (!dataEntryUser) {
-    throw new CaseServiceError(
-      "You are not authorized to review this POR.",
-      403,
-    );
-  }
-};
-
-/**
- * Start reviewing a submitted POR.
- */
-export const startCaseReview = async (caseId: string, moderatorId: string) => {
+export const startCaseReview = async (caseId: string, reviewerId: string) => {
   validateObjectId(caseId);
-
-  if (!mongoose.Types.ObjectId.isValid(moderatorId)) {
-    throw new CaseServiceError("Invalid Moderator ID.", 400);
-  }
+  validateUserId(reviewerId);
 
   const caseRecord = await Case.findById(caseId);
 
@@ -364,35 +558,42 @@ export const startCaseReview = async (caseId: string, moderatorId: string) => {
     throw new CaseServiceError("Case not found.", 404);
   }
 
-  await verifyAssignedModerator(caseRecord, moderatorId);
+  const { reviewer } = await verifyCaseReviewer(caseRecord, reviewerId);
 
   if (caseRecord.status !== CASE_STATUSES.SUBMITTED) {
     throw new CaseServiceError("Only submitted cases can enter review.", 400);
   }
 
   const now = new Date();
-  const moderatorObjectId = new mongoose.Types.ObjectId(moderatorId);
+
+  // verifyCaseReviewer() has already confirmed that this is a
+  // Moderator, Admin, or Super Admin reviewer.
+  const reviewLevel = reviewer.role as ReviewLevel;
+
+  const filter = {
+    _id: new mongoose.Types.ObjectId(caseId),
+    status: CASE_STATUSES.SUBMITTED,
+    reviewLevel,
+    assignedTo: getUserObjectId(reviewer),
+  };
 
   const updatedCase = await Case.findOneAndUpdate(
-    {
-      _id: caseId,
-      status: CASE_STATUSES.SUBMITTED,
-    },
+    filter,
     {
       $set: {
         status: CASE_STATUSES.UNDER_REVIEW,
       },
       $push: {
         reviewHistory: {
-          reviewedBy: moderatorObjectId,
+          reviewedBy: getUserObjectId(reviewer),
           action: "review_started",
           comments: "",
           reviewedAt: now,
         },
         history: {
-          performedBy: moderatorObjectId,
+          performedBy: getUserObjectId(reviewer),
           action: "review_started",
-          comments: "Moderator started reviewing the POR case.",
+          comments: `${reviewer.role} started reviewing the POR case.`,
           performedAt: now,
         },
       },
@@ -414,17 +615,389 @@ export const startCaseReview = async (caseId: string, moderatorId: string) => {
 };
 
 /**
- * Return a POR to its creator for correction.
+ * Forward a reviewed case to the next review level.
+ *
+ * Moderator -> Admin
+ * Admin -> Super Admin
  */
-export const returnCaseForCorrection = async (
+export const forwardCaseToNextLevel = async (
   caseId: string,
-  moderatorId: string,
+  reviewerId: string,
   comments: string,
 ) => {
   validateObjectId(caseId);
+  validateUserId(reviewerId);
 
-  if (!mongoose.Types.ObjectId.isValid(moderatorId)) {
-    throw new CaseServiceError("Invalid Moderator ID.", 400);
+  const caseRecord = await Case.findById(caseId);
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found.", 404);
+  }
+
+  const { reviewer, owner } = await verifyCaseReviewer(caseRecord, reviewerId);
+
+  if (caseRecord.status !== CASE_STATUSES.UNDER_REVIEW) {
+    throw new CaseServiceError(
+      "Only cases under review can be forwarded.",
+      400,
+    );
+  }
+
+  let nextReviewer;
+  let nextLevel: ReviewLevel;
+
+  if (reviewer.role === USER_ROLES.MODERATOR) {
+    nextReviewer = await findActiveReviewer(owner.adminId, USER_ROLES.ADMIN);
+    nextLevel = REVIEW_LEVELS.ADMIN;
+  } else if (reviewer.role === USER_ROLES.ADMIN) {
+    nextReviewer = await User.findOne({
+      role: USER_ROLES.SUPER_ADMIN,
+      isActive: true,
+    });
+
+    if (!nextReviewer) {
+      throw new CaseServiceError(
+        "No active Super Admin account is available.",
+        400,
+      );
+    }
+
+    nextLevel = REVIEW_LEVELS.SUPER_ADMIN;
+  } else {
+    throw new CaseServiceError(
+      "Super Admin must complete administrative review or forward for official approval.",
+      400,
+    );
+  }
+
+  const now = new Date();
+
+  const updatedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      status: CASE_STATUSES.UNDER_REVIEW,
+      reviewLevel: reviewer.role,
+      assignedTo: getUserObjectId(reviewer),
+    },
+    {
+      $set: {
+        status: CASE_STATUSES.SUBMITTED,
+        reviewLevel: nextLevel,
+        assignedTo: nextReviewer._id,
+      },
+      $push: {
+        history: {
+          performedBy: getUserObjectId(reviewer),
+          action: "forwarded",
+          comments,
+          performedAt: now,
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
+
+  if (!updatedCase) {
+    throw new CaseServiceError(
+      "The case status changed. Please refresh and try again.",
+      409,
+    );
+  }
+
+  return updatedCase;
+};
+
+/**
+ * Return a case to the next lower level.
+ *
+ * Moderator -> Data Entry
+ * Admin -> Moderator
+ * Super Admin -> Admin
+ *
+ * Also supports routing a returned case down one level:
+ * Admin -> Moderator
+ * Moderator -> Data Entry
+ */
+export const returnCaseForCorrection = async (
+  caseId: string,
+  reviewerId: string,
+  comments: string,
+) => {
+  validateObjectId(caseId);
+  validateUserId(reviewerId);
+
+  const caseRecord = await Case.findById(caseId);
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found.", 404);
+  }
+
+  const { reviewer, owner } = await verifyCaseReviewer(caseRecord, reviewerId);
+
+  const isUnderReview = caseRecord.status === CASE_STATUSES.UNDER_REVIEW;
+
+  const isCoordinatingCorrection = caseRecord.status === CASE_STATUSES.RETURNED;
+
+  if (!isUnderReview && !isCoordinatingCorrection) {
+    throw new CaseServiceError(
+      "This case cannot currently be returned or routed for correction.",
+      400,
+    );
+  }
+
+  let targetUser;
+  let targetLevel: ReviewLevel | null;
+
+  if (reviewer.role === USER_ROLES.MODERATOR) {
+    targetUser = await User.findOne({
+      _id: owner._id,
+      role: USER_ROLES.DATA_ENTRY,
+      isActive: true,
+    });
+
+    if (!targetUser) {
+      throw new CaseServiceError(
+        "The original Data Entry Officer is unavailable.",
+        400,
+      );
+    }
+
+    targetLevel = null;
+  } else if (reviewer.role === USER_ROLES.ADMIN) {
+    targetUser = await findActiveReviewer(
+      owner.moderatorId,
+      USER_ROLES.MODERATOR,
+    );
+
+    targetLevel = REVIEW_LEVELS.MODERATOR;
+  } else if (reviewer.role === USER_ROLES.SUPER_ADMIN) {
+    targetUser = await findActiveReviewer(owner.adminId, USER_ROLES.ADMIN);
+
+    targetLevel = REVIEW_LEVELS.ADMIN;
+  } else {
+    throw new CaseServiceError("This user cannot return POR cases.", 403);
+  }
+
+  const now = new Date();
+
+  const updatedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      status: caseRecord.status,
+      reviewLevel: reviewer.role,
+      assignedTo: getUserObjectId(reviewer),
+    },
+    {
+      $set: {
+        status: CASE_STATUSES.RETURNED,
+        reviewLevel: targetLevel,
+        assignedTo: targetUser._id,
+      },
+      $push: {
+        reviewHistory: {
+          reviewedBy: reviewer._id,
+          action: "returned",
+          comments,
+          reviewedAt: now,
+        },
+        history: {
+          performedBy: getUserObjectId(reviewer),
+          action: "returned",
+          comments,
+          performedAt: now,
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
+
+  if (!updatedCase) {
+    throw new CaseServiceError(
+      "The case status changed. Please refresh and try again.",
+      409,
+    );
+  }
+
+  return updatedCase;
+};
+
+/**
+ * Complete internal administrative review.
+ * Only Super Admin can perform this action.
+ */
+export const completeAdministrativeReview = async (
+  caseId: string,
+  superAdminId: string,
+  comments: string,
+) => {
+  validateObjectId(caseId);
+  validateUserId(superAdminId);
+
+  const caseRecord = await Case.findById(caseId);
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found.", 404);
+  }
+
+  const { reviewer } = await verifyCaseReviewer(caseRecord, superAdminId);
+
+  if (
+    reviewer.role !== USER_ROLES.SUPER_ADMIN ||
+    caseRecord.status !== CASE_STATUSES.UNDER_REVIEW ||
+    caseRecord.reviewLevel !== REVIEW_LEVELS.SUPER_ADMIN
+  ) {
+    throw new CaseServiceError(
+      "Only Super Admin can complete the final administrative review.",
+      403,
+    );
+  }
+
+  const now = new Date();
+
+  const updatedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      status: CASE_STATUSES.UNDER_REVIEW,
+      reviewLevel: REVIEW_LEVELS.SUPER_ADMIN,
+      assignedTo: getUserObjectId(reviewer),
+      officialApprovalStatus: OFFICIAL_APPROVAL_STATUSES.NOT_FORWARDED,
+    },
+    {
+      $set: {
+        status: CASE_STATUSES.CLOSED,
+        reviewLevel: null,
+        assignedTo: null,
+        administrativeReviewStatus: ADMINISTRATIVE_REVIEW_STATUSES.COMPLETED,
+      },
+      $push: {
+        history: {
+          performedBy: getUserObjectId(reviewer),
+          action: "administrative_review_completed",
+          comments,
+          performedAt: now,
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
+
+  if (!updatedCase) {
+    throw new CaseServiceError(
+      "The case could not be completed. Refresh and try again.",
+      409,
+    );
+  }
+
+  return updatedCase;
+};
+
+/**
+ * Forward a case for official approval or further action.
+ * Only Super Admin can perform this action.
+ */
+export const forwardForOfficialApproval = async (
+  caseId: string,
+  superAdminId: string,
+  destination: string,
+  comments: string,
+) => {
+  validateObjectId(caseId);
+  validateUserId(superAdminId);
+
+  const caseRecord = await Case.findById(caseId);
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found.", 404);
+  }
+
+  const { reviewer } = await verifyCaseReviewer(caseRecord, superAdminId);
+
+  if (
+    reviewer.role !== USER_ROLES.SUPER_ADMIN ||
+    caseRecord.status !== CASE_STATUSES.UNDER_REVIEW ||
+    caseRecord.reviewLevel !== REVIEW_LEVELS.SUPER_ADMIN
+  ) {
+    throw new CaseServiceError(
+      "Only Super Admin can forward a case for official approval.",
+      403,
+    );
+  }
+
+  const now = new Date();
+
+  const updatedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      status: CASE_STATUSES.UNDER_REVIEW,
+      reviewLevel: REVIEW_LEVELS.SUPER_ADMIN,
+      assignedTo: getUserObjectId(reviewer),
+      officialApprovalStatus: OFFICIAL_APPROVAL_STATUSES.NOT_FORWARDED,
+    },
+    {
+      $set: {
+        status: CASE_STATUSES.CLOSED,
+        reviewLevel: null,
+        assignedTo: null,
+        administrativeReviewStatus: ADMINISTRATIVE_REVIEW_STATUSES.COMPLETED,
+        officialApprovalStatus: OFFICIAL_APPROVAL_STATUSES.FORWARDED,
+      },
+      $push: {
+        history: {
+          performedBy: getUserObjectId(reviewer),
+          action: "officially_forwarded",
+          comments: `Destination: ${destination}. ${comments}`,
+          performedAt: now,
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
+
+  if (!updatedCase) {
+    throw new CaseServiceError(
+      "The case could not be forwarded. Refresh and try again.",
+      409,
+    );
+  }
+
+  return updatedCase;
+};
+
+/**
+ * Reopen a case after administrative review completion.
+ * Only Super Admin can reopen it.
+ *
+ * Cases already forwarded for official approval cannot
+ * be reopened through this administrative workflow.
+ */
+export const reopenCase = async (
+  caseId: string,
+  superAdminId: string,
+  reason: string,
+) => {
+  validateObjectId(caseId);
+  validateUserId(superAdminId);
+
+  const superAdmin = await User.findOne({
+    _id: superAdminId,
+    role: USER_ROLES.SUPER_ADMIN,
+    isActive: true,
+  });
+
+  if (!superAdmin) {
+    throw new CaseServiceError("Active Super Admin account required.", 403);
   }
 
   const caseRecord = await Case.findById(caseId);
@@ -433,35 +1006,45 @@ export const returnCaseForCorrection = async (
     throw new CaseServiceError("Case not found.", 404);
   }
 
-  await verifyAssignedModerator(caseRecord, moderatorId);
-
-  if (caseRecord.status !== CASE_STATUSES.UNDER_REVIEW) {
-    throw new CaseServiceError("Only cases under review can be returned.", 400);
+  if (
+    caseRecord.status !== CASE_STATUSES.CLOSED ||
+    caseRecord.administrativeReviewStatus !==
+      ADMINISTRATIVE_REVIEW_STATUSES.COMPLETED ||
+    caseRecord.officialApprovalStatus !==
+      OFFICIAL_APPROVAL_STATUSES.NOT_FORWARDED
+  ) {
+    throw new CaseServiceError(
+      "Only completed cases not yet forwarded for official approval can be reopened.",
+      400,
+    );
   }
 
   const now = new Date();
-  const moderatorObjectId = new mongoose.Types.ObjectId(moderatorId);
 
   const updatedCase = await Case.findOneAndUpdate(
     {
       _id: caseId,
-      status: CASE_STATUSES.UNDER_REVIEW,
+      status: CASE_STATUSES.CLOSED,
+      administrativeReviewStatus: ADMINISTRATIVE_REVIEW_STATUSES.COMPLETED,
+      officialApprovalStatus: OFFICIAL_APPROVAL_STATUSES.NOT_FORWARDED,
     },
     {
       $set: {
-        status: CASE_STATUSES.RETURNED,
+        status: CASE_STATUSES.UNDER_REVIEW,
+        reviewLevel: REVIEW_LEVELS.SUPER_ADMIN,
+        assignedTo: superAdmin._id,
+        administrativeReviewStatus: ADMINISTRATIVE_REVIEW_STATUSES.IN_PROGRESS,
       },
       $push: {
-        reviewHistory: {
-          reviewedBy: moderatorObjectId,
-          action: "returned",
-          comments,
-          reviewedAt: now,
+        reopenHistory: {
+          reopenedBy: superAdmin._id,
+          reason,
+          reopenedAt: now,
         },
         history: {
-          performedBy: moderatorObjectId,
-          action: "returned",
-          comments,
+          performedBy: superAdmin._id,
+          action: "reopened",
+          comments: reason,
           performedAt: now,
         },
       },
@@ -474,7 +1057,7 @@ export const returnCaseForCorrection = async (
 
   if (!updatedCase) {
     throw new CaseServiceError(
-      "The case status changed. Please refresh and try again.",
+      "The case could not be reopened. Refresh and try again.",
       409,
     );
   }
@@ -483,21 +1066,17 @@ export const returnCaseForCorrection = async (
 };
 
 /**
- * Get the complete activity history of a POR case.
- *
- * Only the original creator or currently assigned user
- * can view the case history.
+ * Get the activity history of a POR case.
+ * Access follows the same hierarchy as case viewing.
  */
 export const getCaseHistory = async (caseId: string, userId: string) => {
   validateObjectId(caseId);
 
-  if (!mongoose.Types.ObjectId.isValid(userId)) {
-    throw new CaseServiceError("Invalid user ID.", 400);
-  }
+  const accessFilter = await getCaseAccessFilter(userId);
 
   const caseRecord = await Case.findOne({
     _id: caseId,
-    $or: [{ createdBy: userId }, { assignedTo: userId }],
+    ...accessFilter,
   })
     .select("history createdBy assignedTo")
     .populate({
