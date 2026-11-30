@@ -1,3 +1,4 @@
+
 import type { Request, Response } from "express";
 
 import {
@@ -8,11 +9,49 @@ import {
   submitCase,
   CaseServiceError,
   startCaseReview,
+  forwardCaseToNextLevel,
   returnCaseForCorrection,
+  completeAdministrativeReview,
+  forwardForOfficialApproval,
+  reopenCase,
   getCaseHistory,
 } from "../services/case.service.js";
 
-import { returnCaseSchema } from "../validators/case-review.validator.js";
+
+import {
+  forwardCaseSchema,
+  workflowReturnCaseSchema,
+  reopenCaseSchema,
+  completeAdministrativeReviewSchema,
+  forwardForOfficialApprovalSchema,
+} from "../validators/case-workflow.validator.js";
+
+/**
+ * Shared helpers
+ */
+const getCaseId = (req: Request): string | null => {
+  const id = req.params.id;
+  return typeof id === "string" && id.length > 0 ? id : null;
+};
+
+const handleControllerError = (
+  res: Response,
+  error: unknown,
+  fallbackMessage: string,
+): void => {
+  if (error instanceof CaseServiceError) {
+    res.status(error.statusCode).json({
+      success: false,
+      message: error.message,
+    });
+    return;
+  }
+
+  res.status(500).json({
+    success: false,
+    message: fallbackMessage,
+  });
+};
 
 /**
  * Create a new POR draft.
@@ -24,10 +63,7 @@ export const createCaseController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      res.status(401).json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -39,23 +75,12 @@ export const createCaseController = async (
       data: newCase,
     });
   } catch (error) {
-    if (error instanceof CaseServiceError) {
-      res.status(error.statusCode).json({
-        success: false,
-        message: error.message,
-      });
-      return;
-    }
-
-    res.status(500).json({
-      success: false,
-      message: "Unable to create POR draft.",
-    });
+    handleControllerError(res, error, "Unable to create POR draft.");
   }
 };
 
 /**
- * Get cases created by or assigned to the logged-in user.
+ * Get cases accessible to the logged-in user.
  * GET /api/cases/my-cases
  */
 export const getMyCasesController = async (
@@ -64,10 +89,7 @@ export const getMyCasesController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      res.status(401).json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -79,18 +101,7 @@ export const getMyCasesController = async (
       data: cases,
     });
   } catch (error) {
-    if (error instanceof CaseServiceError) {
-      res.status(error.statusCode).json({
-        success: false,
-        message: error.message,
-      });
-      return;
-    }
-
-    res.status(500).json({
-      success: false,
-      message: "Unable to retrieve cases.",
-    });
+    handleControllerError(res, error, "Unable to retrieve cases.");
   }
 };
 
@@ -104,20 +115,14 @@ export const getCaseByIdController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      res.status(401).json({ success: false, message: "Authentication required." });
       return;
     }
 
-    const caseId = req.params.id;
+    const caseId = getCaseId(req);
 
-    if (!caseId || typeof caseId !== "string") {
-      res.status(400).json({
-        success: false,
-        message: "Case ID is required.",
-      });
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
       return;
     }
 
@@ -128,18 +133,7 @@ export const getCaseByIdController = async (
       data: caseRecord,
     });
   } catch (error) {
-    if (error instanceof CaseServiceError) {
-      res.status(error.statusCode).json({
-        success: false,
-        message: error.message,
-      });
-      return;
-    }
-
-    res.status(500).json({
-      success: false,
-      message: "Unable to retrieve case.",
-    });
+    handleControllerError(res, error, "Unable to retrieve case.");
   }
 };
 
@@ -153,20 +147,14 @@ export const updateCaseDraftController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      res.status(401).json({ success: false, message: "Authentication required." });
       return;
     }
 
-    const caseId = req.params.id;
+    const caseId = getCaseId(req);
 
-    if (!caseId || typeof caseId !== "string") {
-      res.status(400).json({
-        success: false,
-        message: "Case ID is required.",
-      });
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
       return;
     }
 
@@ -178,23 +166,12 @@ export const updateCaseDraftController = async (
       data: updatedCase,
     });
   } catch (error) {
-    if (error instanceof CaseServiceError) {
-      res.status(error.statusCode).json({
-        success: false,
-        message: error.message,
-      });
-      return;
-    }
-
-    res.status(500).json({
-      success: false,
-      message: "Unable to update POR draft.",
-    });
+    handleControllerError(res, error, "Unable to update POR draft.");
   }
 };
 
 /**
- * Submit a POR case.
+ * Submit or resubmit a POR case.
  * PATCH /api/cases/:id/submit
  */
 export const submitCaseController = async (
@@ -203,20 +180,14 @@ export const submitCaseController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      res.status(401).json({ success: false, message: "Authentication required." });
       return;
     }
 
-    const caseId = req.params.id;
+    const caseId = getCaseId(req);
 
-    if (!caseId || typeof caseId !== "string") {
-      res.status(400).json({
-        success: false,
-        message: "Case ID is required.",
-      });
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
       return;
     }
 
@@ -228,18 +199,7 @@ export const submitCaseController = async (
       data: submittedCase,
     });
   } catch (error) {
-    if (error instanceof CaseServiceError) {
-      res.status(error.statusCode).json({
-        success: false,
-        message: error.message,
-      });
-      return;
-    }
-
-    res.status(500).json({
-      success: false,
-      message: "Unable to submit POR case.",
-    });
+    handleControllerError(res, error, "Unable to submit POR case.");
   }
 };
 
@@ -253,20 +213,14 @@ export const startCaseReviewController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      res.status(401).json({ success: false, message: "Authentication required." });
       return;
     }
 
-    const caseId = req.params.id;
+    const caseId = getCaseId(req);
 
-    if (!caseId || typeof caseId !== "string") {
-      res.status(400).json({
-        success: false,
-        message: "Case ID is required.",
-      });
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
       return;
     }
 
@@ -278,18 +232,54 @@ export const startCaseReviewController = async (
       data: updatedCase,
     });
   } catch (error) {
-    if (error instanceof CaseServiceError) {
-      res.status(error.statusCode).json({
+    handleControllerError(res, error, "Unable to start POR review.");
+  }
+};
+
+/**
+ * Forward a case to the next review level.
+ * PATCH /api/cases/:id/review/forward
+ */
+export const forwardCaseToNextLevelController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "Authentication required." });
+      return;
+    }
+
+    const caseId = getCaseId(req);
+
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
+      return;
+    }
+
+    const parsed = forwardCaseSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
         success: false,
-        message: error.message,
+        message: parsed.error.issues.map((issue) => issue.message).join(", "),
       });
       return;
     }
 
-    res.status(500).json({
-      success: false,
-      message: "Unable to start POR review.",
+    const updatedCase = await forwardCaseToNextLevel(
+      caseId,
+      req.user.id,
+      parsed.data.comments,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "POR forwarded to the next review level successfully.",
+      data: updatedCase,
     });
+  } catch (error) {
+    handleControllerError(res, error, "Unable to forward POR to the next review level.");
   }
 };
 
@@ -303,24 +293,18 @@ export const returnCaseForCorrectionController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      res.status(401).json({ success: false, message: "Authentication required." });
       return;
     }
 
-    const caseId = req.params.id;
+    const caseId = getCaseId(req);
 
-    if (!caseId || typeof caseId !== "string") {
-      res.status(400).json({
-        success: false,
-        message: "Case ID is required.",
-      });
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
       return;
     }
 
-    const parsed = returnCaseSchema.safeParse(req.body);
+    const parsed = workflowReturnCaseSchema.safeParse(req.body);
 
     if (!parsed.success) {
       res.status(400).json({
@@ -342,23 +326,155 @@ export const returnCaseForCorrectionController = async (
       data: updatedCase,
     });
   } catch (error) {
-    if (error instanceof CaseServiceError) {
-      res.status(error.statusCode).json({
+    handleControllerError(res, error, "Unable to return POR for correction.");
+  }
+};
+
+/**
+ * Complete administrative review.
+ * PATCH /api/cases/:id/review/complete
+ */
+export const completeAdministrativeReviewController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "Authentication required." });
+      return;
+    }
+
+    const caseId = getCaseId(req);
+
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
+      return;
+    }
+
+    const parsed = completeAdministrativeReviewSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
         success: false,
-        message: error.message,
+        message: parsed.error.issues.map((issue) => issue.message).join(", "),
       });
       return;
     }
 
-    res.status(500).json({
-      success: false,
-      message: "Unable to return POR for correction.",
+    const updatedCase = await completeAdministrativeReview(
+      caseId,
+      req.user.id,
+      parsed.data.comments,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "Administrative review completed successfully.",
+      data: updatedCase,
     });
+  } catch (error) {
+    handleControllerError(res, error, "Unable to complete administrative review.");
+  }
+};
+
+/**
+ * Forward a case for official approval.
+ * PATCH /api/cases/:id/official-forward
+ */
+export const forwardForOfficialApprovalController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "Authentication required." });
+      return;
+    }
+
+    const caseId = getCaseId(req);
+
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
+      return;
+    }
+
+    const parsed = forwardForOfficialApprovalSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: parsed.error.issues.map((issue) => issue.message).join(", "),
+      });
+      return;
+    }
+
+    const updatedCase = await forwardForOfficialApproval(
+      caseId,
+      req.user.id,
+      parsed.data.comments,
+      parsed.data.destination,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "POR forwarded for official approval successfully.",
+      data: updatedCase,
+    });
+  } catch (error) {
+    handleControllerError(res, error, "Unable to forward POR for official approval.");
+  }
+};
+
+/**
+ * Reopen a case after administrative review.
+ * PATCH /api/cases/:id/reopen
+ */
+export const reopenCaseController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({ success: false, message: "Authentication required." });
+      return;
+    }
+
+    const caseId = getCaseId(req);
+
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Case ID is required." });
+      return;
+    }
+
+    const parsed = reopenCaseSchema.safeParse(req.body);
+
+    if (!parsed.success) {
+      res.status(400).json({
+        success: false,
+        message: parsed.error.issues.map((issue) => issue.message).join(", "),
+      });
+      return;
+    }
+
+    const updatedCase = await reopenCase(
+      caseId,
+      req.user.id,
+      parsed.data.reason,
+    );
+
+    res.status(200).json({
+      success: true,
+      message: "POR case reopened successfully.",
+      data: updatedCase,
+    });
+  } catch (error) {
+    handleControllerError(res, error, "Unable to reopen POR case.");
   }
 };
 
 /**
  * Get the activity history of a POR case.
+ * GET /api/cases/:id/history
  */
 export const getCaseHistoryController = async (
   req: Request,
@@ -366,20 +482,14 @@ export const getCaseHistoryController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({
-        success: false,
-        message: "Authentication required.",
-      });
+      res.status(401).json({ success: false, message: "Authentication required." });
       return;
     }
 
-    const caseId = req.params.id;
+    const caseId = getCaseId(req);
 
-    if (!caseId || typeof caseId !== "string") {
-      res.status(400).json({
-        success: false,
-        message: "Invalid case ID.",
-      });
+    if (!caseId) {
+      res.status(400).json({ success: false, message: "Invalid case ID." });
       return;
     }
 
@@ -391,17 +501,6 @@ export const getCaseHistoryController = async (
       data: history,
     });
   } catch (error) {
-    if (error instanceof CaseServiceError) {
-      res.status(error.statusCode).json({
-        success: false,
-        message: error.message,
-      });
-      return;
-    }
-
-    res.status(500).json({
-      success: false,
-      message: "Failed to retrieve case history.",
-    });
+    handleControllerError(res, error, "Failed to retrieve case history.");
   }
 };
