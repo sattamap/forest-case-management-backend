@@ -1,4 +1,3 @@
-
 /**
  * Bangladesh Form No. 1646
  * Prosecution Offence Report (POR)
@@ -35,8 +34,27 @@ export interface PORAccused {
   district: string;
 }
 
+export interface PORRichTextMark {
+  type: string;
+  attrs?: Record<string, unknown>;
+}
+
+export interface PORRichTextNode {
+  type: string;
+  attrs?: Record<string, unknown>;
+  content?: PORRichTextNode[];
+  marks?: PORRichTextMark[];
+  text?: string;
+}
+
+export interface PORRichTextDocument {
+  type: "doc";
+  content: PORRichTextNode[];
+}
+
 export interface PORDetailedReport {
-  narrative: string;
+  narrative?: string; // Legacy plain-text report
+  content?: PORRichTextDocument; // New Tiptap rich-text report
 }
 
 export interface PORApproval {

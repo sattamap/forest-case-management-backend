@@ -1,4 +1,3 @@
-
 import type { Request, Response } from "express";
 
 import {
@@ -16,7 +15,6 @@ import {
   reopenCase,
   getCaseHistory,
 } from "../services/case.service.js";
-
 
 import {
   forwardCaseSchema,
@@ -63,7 +61,9 @@ export const createCaseController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -89,7 +89,9 @@ export const getMyCasesController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -115,7 +117,9 @@ export const getCaseByIdController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -147,7 +151,9 @@ export const updateCaseDraftController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -180,7 +186,9 @@ export const submitCaseController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -213,7 +221,9 @@ export const startCaseReviewController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -246,7 +256,9 @@ export const forwardCaseToNextLevelController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -279,7 +291,11 @@ export const forwardCaseToNextLevelController = async (
       data: updatedCase,
     });
   } catch (error) {
-    handleControllerError(res, error, "Unable to forward POR to the next review level.");
+    handleControllerError(
+      res,
+      error,
+      "Unable to forward POR to the next review level.",
+    );
   }
 };
 
@@ -293,7 +309,9 @@ export const returnCaseForCorrectionController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -340,7 +358,9 @@ export const completeAdministrativeReviewController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -373,7 +393,11 @@ export const completeAdministrativeReviewController = async (
       data: updatedCase,
     });
   } catch (error) {
-    handleControllerError(res, error, "Unable to complete administrative review.");
+    handleControllerError(
+      res,
+      error,
+      "Unable to complete administrative review.",
+    );
   }
 };
 
@@ -387,7 +411,9 @@ export const forwardForOfficialApprovalController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -411,8 +437,8 @@ export const forwardForOfficialApprovalController = async (
     const updatedCase = await forwardForOfficialApproval(
       caseId,
       req.user.id,
-      parsed.data.comments,
       parsed.data.destination,
+      parsed.data.comments,
     );
 
     res.status(200).json({
@@ -421,7 +447,11 @@ export const forwardForOfficialApprovalController = async (
       data: updatedCase,
     });
   } catch (error) {
-    handleControllerError(res, error, "Unable to forward POR for official approval.");
+    handleControllerError(
+      res,
+      error,
+      "Unable to forward POR for official approval.",
+    );
   }
 };
 
@@ -435,7 +465,9 @@ export const reopenCaseController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
@@ -482,7 +514,9 @@ export const getCaseHistoryController = async (
 ): Promise<void> => {
   try {
     if (!req.user) {
-      res.status(401).json({ success: false, message: "Authentication required." });
+      res
+        .status(401)
+        .json({ success: false, message: "Authentication required." });
       return;
     }
 
