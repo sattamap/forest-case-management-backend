@@ -1,4 +1,3 @@
-
 import type { Request, Response } from "express";
 
 import {
@@ -18,7 +17,7 @@ const cookieOptions = authConfig.cookieOptions;
 const setAuthCookies = (
   res: Response,
   accessToken: string,
-  refreshToken: string
+  refreshToken: string,
 ): void => {
   res.cookie(authConfig.accessTokenCookieName, accessToken, {
     ...cookieOptions,
@@ -41,10 +40,7 @@ const clearAuthCookies = (res: Response): void => {
 // Login Controller
 // ========================================
 
-export const login = async (
-  req: Request,
-  res: Response
-): Promise<void> => {
+export const login = async (req: Request, res: Response): Promise<void> => {
   try {
     const { email, password } = req.body;
 
@@ -63,11 +59,7 @@ export const login = async (
 
     const result = await loginUser(email, password);
 
-    setAuthCookies(
-      res,
-      result.tokens.accessToken,
-      result.tokens.refreshToken
-    );
+    setAuthCookies(res, result.tokens.accessToken, result.tokens.refreshToken);
 
     res.status(200).json({
       success: true,
@@ -77,8 +69,7 @@ export const login = async (
       },
     });
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : "Login failed.";
+    const message = error instanceof Error ? error.message : "Login failed.";
 
     const status =
       message === "Invalid email or password." ||
@@ -88,8 +79,7 @@ export const login = async (
 
     res.status(status).json({
       success: false,
-      message:
-        status === 401 ? "Invalid email or password." : "Login failed.",
+      message: status === 401 ? "Invalid email or password." : "Login failed.",
     });
   }
 };
@@ -98,13 +88,17 @@ export const login = async (
 // Refresh Token Controller
 // ========================================
 
-export const refresh = async (
-  req: Request,
-  res: Response
-): Promise<void> => {
+export const refresh = async (req: Request, res: Response): Promise<void> => {
   try {
-    const refreshToken =
-      req.cookies?.[authConfig.refreshTokenCookieName];
+    console.info("[FCMS AUTH REFRESH]", {
+      cookieHeaderPresent: Boolean(req.headers.cookie),
+      parsedCookiesPresent: Boolean(req.cookies),
+      refreshCookiePresent: Boolean(
+        req.cookies?.[authConfig.refreshTokenCookieName],
+      ),
+      cookieNames: Object.keys(req.cookies ?? {}),
+    });
+    const refreshToken = req.cookies?.[authConfig.refreshTokenCookieName];
 
     if (!refreshToken) {
       res.status(401).json({
@@ -116,11 +110,7 @@ export const refresh = async (
 
     const tokens = await refreshUserTokens(refreshToken);
 
-    setAuthCookies(
-      res,
-      tokens.accessToken,
-      tokens.refreshToken
-    );
+    setAuthCookies(res, tokens.accessToken, tokens.refreshToken);
 
     res.status(200).json({
       success: true,
@@ -140,13 +130,9 @@ export const refresh = async (
 // Logout Controller
 // ========================================
 
-export const logout = async (
-  req: Request,
-  res: Response
-): Promise<void> => {
+export const logout = async (req: Request, res: Response): Promise<void> => {
   try {
-    const refreshToken =
-      req.cookies?.[authConfig.refreshTokenCookieName];
+    const refreshToken = req.cookies?.[authConfig.refreshTokenCookieName];
 
     if (refreshToken) {
       await logoutUser(refreshToken);
@@ -172,10 +158,7 @@ export const logout = async (
 // Current Logged-in User Controller
 // ========================================
 
-export const getMe = (
-  req: Request,
-  res: Response
-): void => {
+export const getMe = (req: Request, res: Response): void => {
   if (!req.user) {
     res.status(401).json({
       success: false,
