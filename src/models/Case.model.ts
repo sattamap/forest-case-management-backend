@@ -1,14 +1,11 @@
-
-import mongoose, {
-  Schema,
-  type HydratedDocument,
-} from "mongoose";
+import mongoose, { Schema, type HydratedDocument } from "mongoose";
 
 import {
   CASE_STATUSES,
   REVIEW_LEVELS,
   ADMINISTRATIVE_REVIEW_STATUSES,
   OFFICIAL_APPROVAL_STATUSES,
+  FORWARDING_SIGNATURE_STATUSES,
 } from "../types/case.types.js";
 
 import type { ICase } from "../types/case.types.js";
@@ -26,19 +23,16 @@ const caseReviewHistorySchema = new Schema(
       ref: "User",
       required: true,
     },
-
     action: {
       type: String,
       enum: ["review_started", "returned"],
       required: true,
     },
-
     comments: {
       type: String,
       trim: true,
       default: "",
     },
-
     reviewedAt: {
       type: Date,
       required: true,
@@ -58,7 +52,6 @@ const caseHistorySchema = new Schema(
       ref: "User",
       required: true,
     },
-
     action: {
       type: String,
       enum: [
@@ -75,13 +68,11 @@ const caseHistorySchema = new Schema(
       ],
       required: true,
     },
-
     comments: {
       type: String,
       trim: true,
       default: "",
     },
-
     performedAt: {
       type: Date,
       required: true,
@@ -101,17 +92,117 @@ const caseReopenHistorySchema = new Schema(
       ref: "User",
       required: true,
     },
-
     reason: {
       type: String,
       required: true,
       trim: true,
     },
-
     reopenedAt: {
       type: Date,
       required: true,
       default: Date.now,
+    },
+  },
+  { _id: false },
+);
+
+/**
+ * Historical signature snapshot schema.
+ */
+const caseSignatureSnapshotSchema = new Schema(
+  {
+    userId: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      required: true,
+    },
+    name: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    imageUrl: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    designation: {
+      type: String,
+      required: true,
+      trim: true,
+    },
+    signedAt: {
+      type: Date,
+      required: true,
+    },
+  },
+  { _id: false },
+);
+
+/**
+ * Forwarding signatures schema.
+ */
+const forwardingSignaturesSchema = new Schema(
+  {
+    toForestConservator: {
+      type: caseSignatureSnapshotSchema,
+      default: null,
+    },
+    toMagistrate: {
+      type: caseSignatureSnapshotSchema,
+      default: null,
+    },
+  },
+  { _id: false },
+);
+
+/**
+ * Individual forwarding signature status schema.
+ */
+const forwardingSignatureStatusSchema = new Schema(
+  {
+    status: {
+      type: String,
+      enum: Object.values(FORWARDING_SIGNATURE_STATUSES),
+      default: FORWARDING_SIGNATURE_STATUSES.NOT_SIGNED,
+      required: true,
+    },
+
+    physicalSignatureConfirmedAt: {
+      type: Date,
+      default: null,
+    },
+
+    physicalSignatureConfirmedBy: {
+      type: Schema.Types.ObjectId,
+      ref: "User",
+      default: null,
+    },
+  },
+  { _id: false },
+);
+
+/**
+ * Separate signature statuses for Moderator and Admin.
+ */
+const forwardingSignatureStatusesSchema = new Schema(
+  {
+    toForestConservator: {
+      type: forwardingSignatureStatusSchema,
+      default: () => ({
+        status: FORWARDING_SIGNATURE_STATUSES.NOT_SIGNED,
+        physicalSignatureConfirmedAt: null,
+        physicalSignatureConfirmedBy: null,
+      }),
+    },
+
+    toMagistrate: {
+      type: forwardingSignatureStatusSchema,
+      default: () => ({
+        status: FORWARDING_SIGNATURE_STATUSES.NOT_SIGNED,
+        physicalSignatureConfirmedAt: null,
+        physicalSignatureConfirmedBy: null,
+      }),
     },
   },
   { _id: false },
@@ -175,7 +266,7 @@ const caseSchema = new Schema<ICase>(
       required: true,
     },
 
-    // Separate official approval status.
+    // Separate official approval process.
     officialApprovalStatus: {
       type: String,
       enum: Object.values(OFFICIAL_APPROVAL_STATUSES),
@@ -189,7 +280,7 @@ const caseSchema = new Schema<ICase>(
       default: [],
     },
 
-    // Unified case activity history.
+    // Unified activity history.
     history: {
       type: [caseHistorySchema],
       default: [],
@@ -199,6 +290,32 @@ const caseSchema = new Schema<ICase>(
     reopenHistory: {
       type: [caseReopenHistorySchema],
       default: [],
+    },
+
+    // Historical Moderator and Admin signatures.
+    forwardingSignatures: {
+      type: forwardingSignaturesSchema,
+      default: () => ({
+        toForestConservator: null,
+        toMagistrate: null,
+      }),
+    },
+
+    // Signature workflow statuses.
+    forwardingSignatureStatuses: {
+      type: forwardingSignatureStatusesSchema,
+      default: () => ({
+        toForestConservator: {
+          status: FORWARDING_SIGNATURE_STATUSES.NOT_SIGNED,
+          physicalSignatureConfirmedAt: null,
+          physicalSignatureConfirmedBy: null,
+        },
+        toMagistrate: {
+          status: FORWARDING_SIGNATURE_STATUSES.NOT_SIGNED,
+          physicalSignatureConfirmedAt: null,
+          physicalSignatureConfirmedBy: null,
+        },
+      }),
     },
   },
   {

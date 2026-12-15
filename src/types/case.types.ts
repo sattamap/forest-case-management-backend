@@ -1,4 +1,3 @@
-
 import type { Types } from "mongoose";
 import type { PORFormData } from "./por.types.js";
 
@@ -14,8 +13,7 @@ export const CASE_STATUSES = {
   CLOSED: "closed",
 } as const;
 
-export type CaseStatus =
-  (typeof CASE_STATUSES)[keyof typeof CASE_STATUSES];
+export type CaseStatus = (typeof CASE_STATUSES)[keyof typeof CASE_STATUSES];
 
 /**
  * Current review level.
@@ -26,8 +24,7 @@ export const REVIEW_LEVELS = {
   SUPER_ADMIN: "super_admin",
 } as const;
 
-export type ReviewLevel =
-  (typeof REVIEW_LEVELS)[keyof typeof REVIEW_LEVELS];
+export type ReviewLevel = (typeof REVIEW_LEVELS)[keyof typeof REVIEW_LEVELS];
 
 /**
  * Internal administrative review status.
@@ -97,6 +94,46 @@ export interface ICaseReopenHistory {
   reopenedAt: Date;
 }
 
+export interface ICaseSignatureSnapshot {
+  userId: Types.ObjectId;
+  name: string;
+  imageUrl: string;
+  designation: string;
+  signedAt: Date;
+}
+
+export interface ICaseForwardingSignatures {
+  toForestConservator: ICaseSignatureSnapshot | null;
+  toMagistrate: ICaseSignatureSnapshot | null;
+}
+
+/**
+ * Forwarding signature status.
+ */
+export const FORWARDING_SIGNATURE_STATUSES = {
+  NOT_SIGNED: "not_signed",
+  DIGITALLY_SIGNED: "digitally_signed",
+  PENDING_PHYSICAL_SIGNATURE: "pending_physical_signature",
+  PHYSICALLY_SIGNED: "physically_signed",
+} as const;
+
+export type ForwardingSignatureStatus =
+  (typeof FORWARDING_SIGNATURE_STATUSES)[keyof typeof FORWARDING_SIGNATURE_STATUSES];
+
+/**
+ * Tracks the signing status independently for each forwarding memo.
+ */
+export interface ICaseForwardingSignatureStatus {
+  status: ForwardingSignatureStatus;
+  physicalSignatureConfirmedAt: Date | null;
+  physicalSignatureConfirmedBy: Types.ObjectId | null;
+}
+
+export interface ICaseForwardingSignatureStatuses {
+  toForestConservator: ICaseForwardingSignatureStatus;
+  toMagistrate: ICaseForwardingSignatureStatus;
+}
+
 /**
  * Main case interface.
  */
@@ -127,4 +164,8 @@ export interface ICase {
 
   // Reopening history.
   reopenHistory: ICaseReopenHistory[];
+  // Historical Moderator and Admin signatures.
+  forwardingSignatures: ICaseForwardingSignatures;
+  // Signature status for each forwarding memo.
+  forwardingSignatureStatuses: ICaseForwardingSignatureStatuses;
 }

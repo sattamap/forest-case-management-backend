@@ -1,4 +1,3 @@
-
 import type { Types } from "mongoose";
 
 export const USER_ROLES = {
@@ -8,8 +7,14 @@ export const USER_ROLES = {
   DATA_ENTRY: "data_entry",
 } as const;
 
-export type UserRole =
-  (typeof USER_ROLES)[keyof typeof USER_ROLES];
+export type UserRole = (typeof USER_ROLES)[keyof typeof USER_ROLES];
+
+export interface IUserSignatureProfile {
+  imageUrl: string;
+  storagePath: string;
+  deleteUrl: string;
+  designation: string;
+}
 
 export interface IUser {
   name: string;
@@ -20,6 +25,9 @@ export interface IUser {
   parentId: Types.ObjectId | null;
   adminId: Types.ObjectId | null;
   moderatorId: Types.ObjectId | null;
+
+  // Official signature profile
+  signatureProfile: IUserSignatureProfile | null;
 
   isActive: boolean;
 }

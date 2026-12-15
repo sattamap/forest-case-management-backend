@@ -1,4 +1,3 @@
-
 import { z } from "zod";
 
 // --------------------------------------------------
@@ -7,10 +6,7 @@ import { z } from "zod";
 
 const NOT_APPLICABLE = "প্রযোজ্য নয়";
 
-const requiredText = z
-  .string()
-  .trim()
-  .min(1, "This field is required.");
+const requiredText = z.string().trim().min(1, "This field is required.");
 
 const requiredTextOrNA = z
   .string()
@@ -21,9 +17,7 @@ const optionalText = z.string().trim().optional();
 
 const dateSchema = z.iso.date("Enter a valid date (YYYY-MM-DD).");
 
-const dateTimeSchema = z.iso.datetime(
-  "Enter a valid date and time.",
-);
+const dateTimeSchema = z.iso.datetime("Enter a valid date and time.");
 
 // --------------------------------------------------
 // Tiptap rich-text validation
@@ -70,8 +64,7 @@ const richTextDocumentSchema = z
 
 function extractRichText(node: PORRichTextNodeInput): string {
   const ownText = node.text ?? "";
-  const childText =
-    node.content?.map(extractRichText).join(" ") ?? "";
+  const childText = node.content?.map(extractRichText).join(" ") ?? "";
 
   return `${ownText} ${childText}`;
 }
@@ -197,6 +190,7 @@ const forwardingToForestConservatorSchema = z
   .object({
     memoNumber: requiredText,
     memoDate: dateSchema,
+    forwardingText: optionalText,
     approval: approvalSchema.optional(),
   })
   .strict();
@@ -205,7 +199,7 @@ const forwardingToMagistrateSchema = z
   .object({
     memoNumber: requiredText,
     memoDate: dateSchema,
-    magistrateOffice: requiredText,
+    forwardingText: optionalText,
     approval: approvalSchema.optional(),
   })
   .strict();
@@ -238,12 +232,12 @@ export const porFormSchema = z
     accusedStatement: optionalText,
 
     // Forwarding is completed at later official stages.
+    // Forwarding is completed at later official stages.
     forwardingInformation: z
       .object({
-        toForestConservator:
-          forwardingToForestConservatorSchema,
+        toForestConservator: forwardingToForestConservatorSchema.optional(),
 
-        toMagistrate: forwardingToMagistrateSchema,
+        toMagistrate: forwardingToMagistrateSchema.optional(),
       })
       .strict()
       .optional(),
@@ -268,13 +262,25 @@ export type PORFormInput = z.infer<typeof porFormSchema>;
  * - Accused statement may be completed later.
  * - Forwarding information is completed at later official stages.
  */
+
 export const porSubmissionSchema = porFormSchema.extend({
   applicableLawsAndSections: optionalText,
+
+  // Forwarding information is completed at later
+  // administrative stages, not by Data Entry.
+  forwardingInformation: z
+    .object({
+      toForestConservator: forwardingToForestConservatorSchema
+        .partial()
+        .optional(),
+
+      toMagistrate: forwardingToMagistrateSchema.partial().optional(),
+    })
+    .strict()
+    .optional(),
 });
 
-export type PORSubmissionInput = z.infer<
-  typeof porSubmissionSchema
->;
+export type PORSubmissionInput = z.infer<typeof porSubmissionSchema>;
 
 // --------------------------------------------------
 // POR draft validation
@@ -284,20 +290,14 @@ export const porDraftSchema = z
   .object({
     formNumber: z.literal("1646").optional(),
 
-    officeInformation: officeInformationSchema
-      .partial()
-      .optional(),
+    officeInformation: officeInformationSchema.partial().optional(),
 
-    offenceInformation: offenceInformationSchema
-      .partial()
-      .optional(),
+    offenceInformation: offenceInformationSchema.partial().optional(),
 
     applicableLawsAndSections: optionalText,
 
     // Partial accused records are allowed in drafts.
-    accusedPersons: z
-      .array(accusedDraftSchema)
-      .optional(),
+    accusedPersons: z.array(accusedDraftSchema).optional(),
 
     // Empty witness list is allowed.
     witnesses: z.array(z.string().trim()).optional(),
@@ -316,15 +316,11 @@ export const porDraftSchema = z
 
     forwardingInformation: z
       .object({
-        toForestConservator:
-          forwardingToForestConservatorSchema
-            .partial()
-            .optional(),
+        toForestConservator: forwardingToForestConservatorSchema
+          .partial()
+          .optional(),
 
-        toMagistrate:
-          forwardingToMagistrateSchema
-            .partial()
-            .optional(),
+        toMagistrate: forwardingToMagistrateSchema.partial().optional(),
       })
       .strict()
       .optional(),

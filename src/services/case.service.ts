@@ -8,6 +8,7 @@ import {
   REVIEW_LEVELS,
   ADMINISTRATIVE_REVIEW_STATUSES,
   OFFICIAL_APPROVAL_STATUSES,
+  FORWARDING_SIGNATURE_STATUSES,
 } from "../types/case.types.js";
 
 import type { ReviewLevel } from "../types/case.types.js";
@@ -144,7 +145,7 @@ const verifyCaseReviewer = async (
   const reviewer = await User.findOne({
     _id: reviewerId,
     isActive: true,
-  }).select("_id name email role adminId moderatorId");
+  }).select("_id name email role adminId moderatorId signatureProfile");
 
   if (!reviewer) {
     throw new CaseServiceError("Active reviewer account not found.", 403);
@@ -188,6 +189,169 @@ const verifyCaseReviewer = async (
   }
 
   return { reviewer, owner };
+};
+
+type ForwardingMemoTarget = "toForestConservator" | "toMagistrate";
+
+export type ForwardingSigningMethod = "digital" | "physical_pending";
+
+/**
+ * Save a forwarding memo and capture the reviewer's signature.
+ *
+ * Moderator: toForestConservator
+ * Admin: toMagistrate
+ *
+ * Signature details are always captured from the authenticated
+ * reviewer's saved profile, never from frontend input.
+ */
+export const saveCaseForwardingMemo = async (
+  caseId: string,
+  reviewerId: string,
+  target: ForwardingMemoTarget,
+  memoNumber: string,
+  memoDate: string,
+  forwardingText: string,
+  signingMethod: ForwardingSigningMethod,
+) => {
+  validateObjectId(caseId);
+  validateUserId(reviewerId);
+
+  const normalizedMemoNumber = memoNumber.trim();
+  const normalizedForwardingText = forwardingText.trim();
+
+  if (!normalizedForwardingText || normalizedForwardingText.length > 3000) {
+    throw new CaseServiceError(
+      "A forwarding description is required (maximum 3000 characters).",
+      400,
+    );
+  }
+
+  if (!normalizedMemoNumber) {
+    throw new CaseServiceError("Memo number is required.", 400);
+  }
+
+  if (
+    !/^\d{4}-\d{2}-\d{2}$/.test(memoDate) ||
+    Number.isNaN(Date.parse(`${memoDate}T00:00:00.000Z`)) ||
+    new Date(`${memoDate}T00:00:00.000Z`).toISOString().slice(0, 10) !==
+      memoDate
+  ) {
+    throw new CaseServiceError("A valid memo date is required.", 400);
+  }
+
+  if (!["digital", "physical_pending"].includes(signingMethod)) {
+    throw new CaseServiceError("Invalid signing method.", 400);
+  }
+
+  const caseRecord = await Case.findById(caseId);
+
+  if (!caseRecord) {
+    throw new CaseServiceError("Case not found.", 404);
+  }
+
+  const { reviewer } = await verifyCaseReviewer(caseRecord, reviewerId);
+
+  if (caseRecord.status !== CASE_STATUSES.UNDER_REVIEW) {
+    throw new CaseServiceError(
+      "The case must be under review to save forwarding information.",
+      400,
+    );
+  }
+
+  const expectedRole =
+    target === "toForestConservator" ? USER_ROLES.MODERATOR : USER_ROLES.ADMIN;
+
+  if (reviewer.role !== expectedRole) {
+    throw new CaseServiceError(
+      "You are not authorized to complete this forwarding memo.",
+      403,
+    );
+  }
+
+  const signaturePath = `forwardingSignatures.${target}`;
+  const signatureStatusPath = `forwardingSignatureStatuses.${target}`;
+  const memoPath = `formData.forwardingInformation.${target}`;
+
+  const updateFields: Record<string, unknown> = {
+    [`${memoPath}.memoNumber`]: normalizedMemoNumber,
+    [`${memoPath}.memoDate`]: memoDate,
+    [`${memoPath}.forwardingText`]: normalizedForwardingText,
+  };
+
+  if (signingMethod === "digital") {
+    const signatureProfile = reviewer.signatureProfile;
+
+    if (
+      !signatureProfile?.imageUrl?.trim() ||
+      !signatureProfile.designation?.trim()
+    ) {
+      throw new CaseServiceError(
+        "Please upload your signature and set your designation before signing.",
+        400,
+      );
+    }
+
+    updateFields[signaturePath] = {
+      userId: getUserObjectId(reviewer),
+      name: reviewer.name,
+      imageUrl: signatureProfile.imageUrl,
+      designation: signatureProfile.designation,
+      signedAt: new Date(),
+    };
+
+    updateFields[signatureStatusPath] = {
+      status: FORWARDING_SIGNATURE_STATUSES.DIGITALLY_SIGNED,
+      physicalSignatureConfirmedAt: null,
+      physicalSignatureConfirmedBy: null,
+    };
+  } else {
+    updateFields[signaturePath] = null;
+
+    updateFields[signatureStatusPath] = {
+      status: FORWARDING_SIGNATURE_STATUSES.PENDING_PHYSICAL_SIGNATURE,
+      physicalSignatureConfirmedAt: null,
+      physicalSignatureConfirmedBy: null,
+    };
+  }
+
+  const updatedCase = await Case.findOneAndUpdate(
+    {
+      _id: caseId,
+      status: CASE_STATUSES.UNDER_REVIEW,
+      reviewLevel: reviewer.role,
+      assignedTo: getUserObjectId(reviewer),
+      [`${signatureStatusPath}.status`]: {
+        $ne: FORWARDING_SIGNATURE_STATUSES.PHYSICALLY_SIGNED,
+      },
+    },
+    {
+      $set: updateFields,
+      $push: {
+        history: {
+          performedBy: getUserObjectId(reviewer),
+          action: "forwarded",
+          comments:
+            signingMethod === "digital"
+              ? "Forwarding memo saved with digital signature."
+              : "Forwarding memo saved without digital signature. Physical signature pending.",
+          performedAt: new Date(),
+        },
+      },
+    },
+    {
+      new: true,
+      runValidators: true,
+    },
+  );
+
+  if (!updatedCase) {
+    throw new CaseServiceError(
+      "This memo has already been saved, or the case status changed. Refresh the case and try again.",
+      409,
+    );
+  }
+
+  return updatedCase;
 };
 
 /**
@@ -282,10 +446,21 @@ export const createCase = async (userId: string, input: unknown) => {
 /**
  * Get cases accessible to the logged-in user.
  */
+
 export const getMyCases = async (userId: string) => {
   const accessFilter = await getCaseAccessFilter(userId);
 
-  return Case.find(accessFilter).sort({ createdAt: -1 }).lean();
+  return Case.find(accessFilter)
+    .populate({
+      path: "createdBy",
+      select: "_id name role",
+    })
+    .populate({
+      path: "assignedTo",
+      select: "_id name role",
+    })
+    .sort({ createdAt: -1 })
+    .lean();
 };
 
 /**
@@ -491,7 +666,12 @@ export const submitCase = async (caseId: string, userId: string) => {
 
   if (!parsedData.success) {
     throw new CaseServiceError(
-      parsedData.error.issues.map((issue) => issue.message).join(", "),
+      parsedData.error.issues
+        .map((issue) => {
+          const field = issue.path.join(".");
+          return `${field || "formData"}: ${issue.message}`;
+        })
+        .join("; "),
       400,
     );
   }
@@ -624,9 +804,16 @@ export const forwardCaseToNextLevel = async (
   caseId: string,
   reviewerId: string,
   comments: string,
+  forwardingText: string,
 ) => {
   validateObjectId(caseId);
   validateUserId(reviewerId);
+
+  const normalizedForwardingText = forwardingText.trim();
+
+  if (!normalizedForwardingText) {
+    throw new CaseServiceError("Forwarding description is required.", 400);
+  }
 
   const caseRecord = await Case.findById(caseId);
 
@@ -672,6 +859,11 @@ export const forwardCaseToNextLevel = async (
 
   const now = new Date();
 
+  const forwardingTextPath =
+    reviewer.role === USER_ROLES.MODERATOR
+      ? "formData.forwardingInformation.toForestConservator.forwardingText"
+      : "formData.forwardingInformation.toMagistrate.forwardingText";
+
   const updatedCase = await Case.findOneAndUpdate(
     {
       _id: caseId,
@@ -684,6 +876,7 @@ export const forwardCaseToNextLevel = async (
         status: CASE_STATUSES.SUBMITTED,
         reviewLevel: nextLevel,
         assignedTo: nextReviewer._id,
+        [forwardingTextPath]: normalizedForwardingText,
       },
       $push: {
         history: {

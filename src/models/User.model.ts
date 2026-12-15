@@ -1,9 +1,41 @@
-
 import mongoose, { Schema, Document } from "mongoose";
 import { USER_ROLES } from "../types/user.types.js";
 import type { IUser } from "../types/user.types.js";
 
 export interface IUserDocument extends IUser, Document {}
+
+const signatureProfileSchema = new Schema(
+  {
+    imageUrl: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    storagePath: {
+      type: String,
+      trim: true,
+      default: "",
+    },
+
+    deleteUrl: {
+      type: String,
+      trim: true,
+      select: false,
+      default: "",
+    },
+
+    designation: {
+      type: String,
+      trim: true,
+      maxlength: 150,
+      default: "",
+    },
+  },
+  {
+    _id: false,
+  },
+);
 
 const userSchema = new Schema<IUserDocument>(
   {
@@ -54,6 +86,11 @@ const userSchema = new Schema<IUserDocument>(
       default: null,
     },
 
+    signatureProfile: {
+      type: signatureProfileSchema,
+      default: null,
+    },
+
     isActive: {
       type: Boolean,
       default: true,
@@ -61,7 +98,7 @@ const userSchema = new Schema<IUserDocument>(
   },
   {
     timestamps: true,
-  }
+  },
 );
 
 // Useful indexes for hierarchical queries
@@ -69,9 +106,6 @@ userSchema.index({ parentId: 1 });
 userSchema.index({ adminId: 1, role: 1 });
 userSchema.index({ moderatorId: 1, role: 1 });
 
-const User = mongoose.model<IUserDocument>(
-  "User",
-  userSchema
-);
+const User = mongoose.model<IUserDocument>("User", userSchema);
 
 export default User;

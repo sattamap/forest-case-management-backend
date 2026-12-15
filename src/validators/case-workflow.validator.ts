@@ -1,9 +1,8 @@
-
 import { z } from "zod";
 
 /**
- * Comments required when forwarding a case
- * to the next review level.
+ * Comments and the editable forwarding paragraph are required when forwarding
+ * a case to the next review level.
  */
 export const forwardCaseSchema = z.object({
   comments: z
@@ -11,11 +10,14 @@ export const forwardCaseSchema = z.object({
     .trim()
     .min(1, "Forwarding comments are required.")
     .max(3000, "Comments cannot exceed 3000 characters."),
+  forwardingText: z
+    .string()
+    .trim()
+    .min(1, "Forwarding paragraph is required.")
+    .max(3000, "Forwarding paragraph cannot exceed 3000 characters."),
 }).strict();
 
-export type ForwardCaseInput = z.infer<
-  typeof forwardCaseSchema
->;
+export type ForwardCaseInput = z.infer<typeof forwardCaseSchema>;
 
 /**
  * Comments required when returning a case
@@ -44,9 +46,7 @@ export const reopenCaseSchema = z.object({
     .max(3000, "Reason cannot exceed 3000 characters."),
 }).strict();
 
-export type ReopenCaseInput = z.infer<
-  typeof reopenCaseSchema
->;
+export type ReopenCaseInput = z.infer<typeof reopenCaseSchema>;
 
 /**
  * Completing administrative review.

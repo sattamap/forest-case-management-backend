@@ -14,6 +14,7 @@ import {
   forwardForOfficialApproval,
   reopenCase,
   getCaseHistory,
+  saveCaseForwardingMemo,
 } from "../services/case.service.js";
 
 import {
@@ -247,6 +248,109 @@ export const startCaseReviewController = async (
 };
 
 /**
+ * Save forwarding memo and capture reviewer signature.
+ * PATCH /api/cases/:id/forwarding-memo
+ */
+
+/**
+ * Save forwarding memo with or without digital signature.
+ * PATCH /api/cases/:id/forwarding-memo
+ */
+export const saveCaseForwardingMemoController = async (
+  req: Request,
+  res: Response,
+): Promise<void> => {
+  try {
+    if (!req.user) {
+      res.status(401).json({
+        success: false,
+        message: "Authentication required.",
+      });
+      return;
+    }
+
+    const caseId = getCaseId(req);
+
+    if (!caseId) {
+      res.status(400).json({
+        success: false,
+        message: "Case ID is required.",
+      });
+      return;
+    }
+
+    const {
+      target,
+      memoNumber,
+      memoDate,
+      forwardingText,
+      signingMethod,
+    } = req.body;
+
+    // Validate forwarding target.
+    if (target !== "toForestConservator" && target !== "toMagistrate") {
+      res.status(400).json({
+        success: false,
+        message: "Invalid forwarding memo target.",
+      });
+      return;
+    }
+
+    // Validate memo information.
+    if (typeof memoNumber !== "string" || typeof memoDate !== "string") {
+      res.status(400).json({
+        success: false,
+        message: "Memo number and date are required.",
+      });
+      return;
+    }
+
+    // Validate the editable forwarding paragraph.
+    if (
+      typeof forwardingText !== "string" ||
+      !forwardingText.trim() ||
+      forwardingText.trim().length > 3000
+    ) {
+      res.status(400).json({
+        success: false,
+        message: "A forwarding description is required (maximum 3000 characters).",
+      });
+      return;
+    }
+
+    // Validate signing method.
+    if (signingMethod !== "digital" && signingMethod !== "physical_pending") {
+      res.status(400).json({
+        success: false,
+        message: "Invalid signing method.",
+      });
+      return;
+    }
+
+    const updatedCase = await saveCaseForwardingMemo(
+      caseId,
+      req.user.id,
+      target,
+      memoNumber,
+      memoDate,
+      forwardingText,
+      signingMethod,
+    );
+
+    res.status(200).json({
+      success: true,
+      message:
+        signingMethod === "digital"
+          ? "Forwarding memo and digital signature saved successfully."
+          : "Forwarding memo saved. Physical signature is pending.",
+      data: updatedCase,
+    });
+  } catch (error) {
+    handleControllerError(res, error, "Unable to save forwarding memo.");
+  }
+};
+
+/**
  * Forward a case to the next review level.
  * PATCH /api/cases/:id/review/forward
  */
@@ -279,10 +383,25 @@ export const forwardCaseToNextLevelController = async (
       return;
     }
 
+    // The editable forwarding paragraph must be saved with the workflow action.
+    const forwardingText =
+      typeof req.body?.forwardingText === "string"
+        ? req.body.forwardingText.trim()
+        : "";
+
+    if (!forwardingText) {
+      res.status(400).json({
+        success: false,
+        message: "Forwarding description is required.",
+      });
+      return;
+    }
+
     const updatedCase = await forwardCaseToNextLevel(
       caseId,
       req.user.id,
       parsed.data.comments,
+      forwardingText,
     );
 
     res.status(200).json({

@@ -7,7 +7,7 @@ import authRoutes from "./routes/auth.routes.js";
 import userRoutes from "./routes/user.routes.js";
 import auditRoutes from "./routes/audit.routes.js";
 import caseRoutes from "./routes/case.routes.js";
-
+import signatureRoutes from "./routes/signature.routes.js";
 
 const app = express();
 
@@ -34,7 +34,7 @@ app.use("/api/auth", authRoutes);
 app.use("/api/users", userRoutes);
 app.use("/api/audit-logs", auditRoutes);
 app.use("/api/cases", caseRoutes);
-
+app.use("/api/signatures", signatureRoutes);
 
 // Health check route
 app.get("/api/health", (_req, res) => {

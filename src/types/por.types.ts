@@ -72,6 +72,7 @@ export interface PORApproval {
 export interface PORForwardingToForestConservator {
   memoNumber: string;
   memoDate: string;
+  forwardingText?: string;
   approval?: PORApproval;
 }
 
@@ -82,7 +83,7 @@ export interface PORForwardingToForestConservator {
 export interface PORForwardingToMagistrate {
   memoNumber: string;
   memoDate: string;
-  magistrateOffice: string;
+  forwardingText?: string;
   approval?: PORApproval;
 }
 

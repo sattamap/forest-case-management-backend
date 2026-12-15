@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 
 import { protect } from "../middleware/auth.middleware.js";
@@ -17,6 +16,7 @@ import {
   completeAdministrativeReviewController,
   forwardForOfficialApprovalController,
   reopenCaseController,
+  saveCaseForwardingMemoController,
 } from "../controllers/case.controller.js";
 
 import { USER_ROLES } from "../types/user.types.js";
@@ -27,11 +27,7 @@ const router = Router();
 router.use(protect);
 
 // Create a POR draft.
-router.post(
-  "/",
-  authorize(USER_ROLES.DATA_ENTRY),
-  createCaseController,
-);
+router.post("/", authorize(USER_ROLES.DATA_ENTRY), createCaseController);
 
 // Retrieve cases accessible to the logged-in user.
 router.get("/my-cases", getMyCasesController);
@@ -59,11 +55,7 @@ router.patch(
 // Start review at the assigned review level.
 router.patch(
   "/:id/review/start",
-  authorize(
-    USER_ROLES.MODERATOR,
-    USER_ROLES.ADMIN,
-    USER_ROLES.SUPER_ADMIN,
-  ),
+  authorize(USER_ROLES.MODERATOR, USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
   startCaseReviewController,
 );
 
@@ -77,11 +69,7 @@ router.patch(
 // Return a POR for correction at the appropriate hierarchy level.
 router.patch(
   "/:id/review/return",
-  authorize(
-    USER_ROLES.MODERATOR,
-    USER_ROLES.ADMIN,
-    USER_ROLES.SUPER_ADMIN,
-  ),
+  authorize(USER_ROLES.MODERATOR, USER_ROLES.ADMIN, USER_ROLES.SUPER_ADMIN),
   returnCaseForCorrectionController,
 );
 
@@ -104,6 +92,12 @@ router.patch(
   "/:id/reopen",
   authorize(USER_ROLES.SUPER_ADMIN),
   reopenCaseController,
+);
+
+router.patch(
+  "/:id/forwarding-memo",
+  authorize(USER_ROLES.MODERATOR, USER_ROLES.ADMIN),
+  saveCaseForwardingMemoController,
 );
 
 export default router;
