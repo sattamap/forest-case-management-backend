@@ -14,7 +14,7 @@ export const authConfig = {
   cookieOptions: {
     httpOnly: true,
     secure: isProduction,
-    sameSite: "strict" as const,
+    sameSite: (isProduction ? "none" : "strict") as "none" | "strict",
     path: "/",
   },
 };
