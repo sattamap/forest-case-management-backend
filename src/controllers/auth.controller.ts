@@ -157,12 +157,14 @@ export const logout = async (req: Request, res: Response): Promise<void> => {
 // ========================================
 // Current Logged-in User Controller
 // ========================================
-
 export const getMe = (req: Request, res: Response): void => {
+  // No active session is a normal condition on the login page.
   if (!req.user) {
-    res.status(401).json({
-      success: false,
-      message: "Authentication required.",
+    res.status(200).json({
+      success: true,
+      data: {
+        user: null,
+      },
     });
     return;
   }

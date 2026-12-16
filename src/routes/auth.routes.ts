@@ -1,4 +1,3 @@
-
 import { Router } from "express";
 
 import {
@@ -8,7 +7,7 @@ import {
   getMe,
 } from "../controllers/auth.controller.js";
 
-import { protect } from "../middleware/auth.middleware.js";
+import { protect, optionalProtect } from "../middleware/auth.middleware.js";
 import { authorize } from "../middleware/role.middleware.js";
 
 import { USER_ROLES } from "../types/user.types.js";
@@ -33,7 +32,7 @@ router.post("/logout", logout);
 // ========================================
 
 // Get currently logged-in user
-router.get("/me", protect, getMe);
+router.get("/me", optionalProtect, getMe);
 
 // Super Admin-only test route
 router.get(
@@ -45,7 +44,7 @@ router.get(
       success: true,
       message: "Welcome, Super Admin! Access granted.",
     });
-  }
+  },
 );
 
 export default router;
